@@ -8,6 +8,7 @@ GJGJ_2605 で新しい実装要望を受けたとき、または既存チケッ�
 
 | 今回の作業 | 共通原則に加えて読む入口 |
 |---|---|
+| GJGJ_2605 の実装依頼を扱う | [実装と担当チャットでのレビュー手順](../docs/code-review-workflow.md)。具体的な作業に該当する下記の入口も読む |
 | Unityの機能・テスト・アセット・ビルドを扱う | [Unity](unity/unity.md)。コードの調査・変更・レビューを行う場合は[コーディング](coding/coding.md)も読む |
 | GJGJ_2605 の Godot の機能・アセット・テスト・ビルド・Web公開を扱う | [その他のゲームエンジン](game-engine/game-engine.md)と [Godot 専用の仕様書](../docs/godot.md)。コードを扱う場合は[コーディング](coding/coding.md)も読む |
 | Unity以外のゲームエンジンの機能・アセット・ビルドを扱う | [その他のゲームエンジン](game-engine/game-engine.md)。コードの調査・変更・レビューを行う場合は[コーディング](coding/coding.md)も読む |

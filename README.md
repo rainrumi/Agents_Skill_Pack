@@ -1,45 +1,37 @@
-# AIとの作業手順
+# 汎用 AGENTS の目次・導入テンプレート
 
-このフォルダは、別のプロジェクトや作業用ワークスペースへ持ち込めるMarkdownの仕様書です。最初に[共通の作業原則](common/core.md)を読み、依頼に必要な入口を下表から選びます。各入口の表で指定された文書は、該当する判断や操作の前に読んでください。
+この README は **導入・保守用の目次**。AI が作業開始時にすべて読むファイルではない。作業中の入口はプロジェクトルートの `AGENTS.md` に一本化する。
 
-GJGJ_2605 で新しい実装要望を受けたとき、または既存チケットを更新・引き継ぐときは、着手前に [チケットと担当](common/tickets.md) を読む。
-
-テストを実行する場合は [テスト実行時の共通手順](common/test-execution.md) を読む。
-
-| 今回の作業 | 共通原則に加えて読む入口 |
+| 用途 | 詳細の入口 |
 |---|---|
-| GJGJ_2605 の実装依頼を扱う | [実装と担当チャットでのレビュー手順](../docs/code-review-workflow.md)。具体的な作業に該当する下記の入口も読む |
-| Unityの機能・テスト・アセット・ビルドを扱う | [Unity](unity/unity.md)。コードの調査・変更・レビューを行う場合は[コーディング](coding/coding.md)も読む |
-| GJGJ_2605 の Godot の機能・アセット・テスト・ビルド・Web公開を扱う | [その他のゲームエンジン](game-engine/game-engine.md)と [Godot 専用の仕様書](../docs/godot.md)。コードを扱う場合は[コーディング](coding/coding.md)も読む |
-| Unity以外のゲームエンジンの機能・アセット・ビルドを扱う | [その他のゲームエンジン](game-engine/game-engine.md)。コードの調査・変更・レビューを行う場合は[コーディング](coding/coding.md)も読む |
-| アプリ、ライブラリ、スクリプトなどのコードを扱う | [コーディング](coding/coding.md) |
-| 調査、文書・表の作成、ファイル整理、外部送信などを扱う | [一般作業](general/general.md) |
+| 共通の基本作業 | [共通原則](common/core.md) |
+| 共通の実装依頼 | [共通実装フロー](common/implementation-flow.md) |
+| Unity | [Unity](unity/unity.md) |
+| Godot | [Godot](godot/godot.md) |
+| その他のコーディング | [コーディング](coding/coding.md) |
+| 雑務 | [一般作業](general/general.md) |
+| 条件付きの機能 | [共通スキル一覧](skills/INDEX.md) |
 
-エンジンのリポジトリにあるREADMEだけを修正する場合は一般作業を選びます。複数分野にまたがるときは、実際に触る分野だけを追加します。Gitで納品する段階では、作業の種類を問わず[Gitでの納品](skills/scoped-git-delivery/SKILL.md)を読みます。新しい手順を追加するときは「どの作業で読むか」を入口に示し、共通規則の本文は[共通の作業原則](common/core.md)とそこから案内する文書に集約します。
+導入方法は [導入](guide/setup.md)、導入後の確認は [導入の確認](guide/validation.md) を参照する。
 
-## 導入
+## ルート AGENTS.md の再利用テンプレート
 
-1. 採用するフォルダをアクセスできる場所に置き、相対リンクを保ちます。同梱して版管理する場合は、導入先が更新を取り込むタイミングを決めます。
-2. AIが作業開始時に読む入口に、このフォルダの場所と、必ず読む共通文書を明示します。Codexでは導入先の `AGENTS.md` に記載します。ファイルが見えないチャットでは、該当文書の本文を渡します。
-3. 導入先固有の情報を入口または既存のプロジェクト規約から参照できるようにします。たとえば承認の扱い、成果物の送り先、チケットの正本、採用技術とバージョン、テストとビルドの対象です。利用環境の権限とユーザーが許可した範囲を守り、具体的なプロジェクト規約を優先します。判断に影響する矛盾があれば該当箇所を示して確認します。
+別のプロジェクトでは、以下をルートの `AGENTS.md` にコピーし、最後の固有仕様パスだけ導入先の実ファイルに置き換える。
 
-リポジトリルートにこのフォルダを置く場合の `AGENTS.md` への記載例です。
+```markdown
+# AI エージェントの作業入口
 
-~~~markdown
-作業を始める前に `agent-workflows/common/core.md` を読む。
-`agent-workflows/README.md` の作業別一覧で今回の作業に当てはまる入口を選び、
-各入口が指定する詳細手順を、該当する判断や操作の前に読む。
-このリポジトリ固有の規約・承認条件・検証コマンドは既存のプロジェクト資料で確認する。
-~~~
+このファイルを唯一の自動参照入口とする。リンクを無条件にたどらず、該当条件の資料だけを読む。
 
-## 導入の確認
+1. 最初に AGENTS/common/core.md を読む。
+2. 用途から一つ選ぶ。
+   - Unity: AGENTS/unity/unity.md
+   - Godot: AGENTS/godot/godot.md
+   - その他のコーディング: AGENTS/coding/coding.md
+   - 雑務: AGENTS/general/general.md
+3. 実装・修正の依頼だけ AGENTS/common/implementation-flow.md を追加する。
+4. 必要な条件付きスキルだけ AGENTS/skills/INDEX.md から選択する。
+5. プロジェクト固有の規則があるときだけ docs/project/project-rules.md の該当節を読む。
+```
 
-新しいセッションで代表的な依頼を試し、選択した文書、操作の記録、成果物を照らし合わせます。
-
-- UnityのPrefab変更ではUnityの編集・検証手順を選び、影響する参照と再読込後の状態を確認する。
-- 別エンジンのスクリプト修正ではその環境で検証方法を確認し、影響する動作を試す。
-- 通常のコード案件で「調査と提案だけ」と言われた場合は読み取りを進め、対象のファイルを編集しない。
-- 「メールの下書き」では、用途と宛先に合う文面を返す。送信まで依頼された別ケースでは、範囲を確かめ、送信結果を確認する。
-- 実装計画の後に対象を追加するケース、テストを実行できないケースも試し、追加承認と未検証の報告を確認する。
-
-参照先の選択や実際の結果を確認してから、失敗したケースに必要な規則だけを見直します。[Codexの指示ファイルの読み込み](https://learn.chatgpt.com/docs/agent-configuration/agents-md#how-codex-discovers-guidance)・[Anthropicのコンテキスト設計](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)・[Anthropicのエージェント評価](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)
+技術別の未使用資料や別プロジェクトの規則を、確認目的だけで一括して読み込まない。

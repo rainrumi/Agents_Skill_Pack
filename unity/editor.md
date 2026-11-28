@@ -1,6 +1,6 @@
 # Unity Editor と CLI
 
-Editor へ接続するとき、Scene・Prefab・Asset を操作するときに読む。配布物や検証ビルドを作る場合は[ビルド](build.md)を参照する。判定に必要な確認項目は[変更に応じた検証](verification.md)を参照する。
+Editor へ接続するとき、Scene・Prefab・Asset を操作するときに読む。配布物、ビルド、検証が必要なら、それぞれの工程で Unity 入口から該当手順を追加する。
 
 ## 対象と使える操作を確かめる
 

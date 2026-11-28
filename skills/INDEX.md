@@ -4,6 +4,7 @@
 
 | 条件 | 使うスキル |
 |---|---|
+| スキル・仕様書を新規作成、重複統合、分類、移動し、入口・目次を更新する | [skill-spec-authoring](skill-spec-authoring/SKILL.md) |
 | 新しいチケットの起票・更新・引き継ぎ | [implementation-tickets](implementation-tickets/SKILL.md) |
 | Markdown チケットの Excel 一覧を新規作成・再生成する（索引を採用する場合だけ） | [ticket-excel-index](ticket-excel-index/SKILL.md) |
 | コードの自己点検・他担当レビュー | [code-review](code-review/SKILL.md) |

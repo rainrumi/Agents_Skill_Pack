@@ -11,8 +11,6 @@
 | Gitでコミット・プッシュ・反映確認まで行う | [scoped-git-delivery](scoped-git-delivery/SKILL.md) |
 | Cloudflare Workers に Web成果物を公開する | [cloudflare-web-deploy](cloudflare-web-deploy/SKILL.md) |
 | Godotでシーン・リソースを編集する | [godot-scene-edit](godot-scene-edit/SKILL.md) |
-| Godotで詳細な実装計画を作る | [godot-implementation-planner](godot-implementation-planner/SKILL.md) |
-| Godotで実装後に動作を検証する | [godot-implementation-check](godot-implementation-check/SKILL.md) |
 | Godotのテストや実行が停止する | [godot-stalled-execution](godot-stalled-execution/SKILL.md) |
 | Godot Webの配布物をエクスポートする | [godot-web-export](godot-web-export/SKILL.md) |
 | Godot Webをunityroomに公開したときAudioWorkletのMIME問題が起きる | [godot-unityroom-audio-fallback](godot-unityroom-audio-fallback/SKILL.md) |

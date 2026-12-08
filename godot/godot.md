@@ -28,8 +28,6 @@ Godot プロジェクトを扱う場合に読む。共通作業の正本は[共�
 | 条件 | 詳細手順の正本 |
 |---|---|
 | シーン・Node・Resource の編集 | [godot-scene-edit](../skills/godot-scene-edit/SKILL.md) |
-| 実装計画を立てる | [godot-implementation-planner](../skills/godot-implementation-planner/SKILL.md) |
-| 実装後の検証 | [godot-implementation-check](../skills/godot-implementation-check/SKILL.md) |
 | 実行停止・タイムアウト・Autoload や import の失敗 | [godot-stalled-execution](../skills/godot-stalled-execution/SKILL.md) |
 | Godot Web の配布物生成 | [godot-web-export](../skills/godot-web-export/SKILL.md) |
 | Godot Web＋unityroom における AudioWorklet の MIME 不一致 | [godot-unityroom-audio-fallback](../skills/godot-unityroom-audio-fallback/SKILL.md) |

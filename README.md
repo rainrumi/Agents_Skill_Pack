@@ -21,17 +21,35 @@
 ```markdown
 # AI エージェントの作業入口
 
-このファイルを唯一の自動参照入口とする。リンクを無条件にたどらず、該当条件の資料だけを読む。
+このファイルを **唯一の自動参照入口** とする。各リンクは指定した条件が成立するときだけ読む。
 
-1. 最初に AGENTS/common/core.md を読む。
-2. 用途から一つ選ぶ。
-   - Unity: AGENTS/unity/unity.md
-   - Godot: AGENTS/godot/godot.md
-   - その他のコーディング: AGENTS/coding/coding.md
-   - 雑務: AGENTS/general/general.md
-3. 実装・修正の依頼だけ AGENTS/common/implementation-flow.md を追加する。
-4. 必要な条件付きスキルだけ AGENTS/skills/INDEX.md から選択する。
-5. プロジェクト固有の規則があるときだけ docs/project/project-rules.md の該当節を読む。
+## 共通原則
+
+- [共通作業原則](AGENTS/common/core.md)を読む。
+- 今回の作業対象・依頼された成果物・権限を確定する。
+
+## 対象の用途を選ぶ
+
+| 用途 | 必要な入口 |
+|---|---|
+| Unity | [Unity の入口](AGENTS/unity/unity.md) |
+| Godot | [Godot 標準CLIとスキル案内](AGENTS/godot/godot.md) |
+| その他のコーディング | [コーディング](AGENTS/coding/coding.md) |
+| 雑務・調査・文書作成 | [一般作業](AGENTS/general/general.md) |
+
+実装・修正まで依頼されているときだけ [共通実装フロー](AGENTS/common/implementation-flow.md)を追加する。
+
+Gitで管理するファイルを変更した場合は、[Gitでの納品](AGENTS/skills/scoped-git-delivery/SKILL.md)を参照して納品まで実行する。
+
+| 追加作業の条件 | 読む資料 |
+|---|---|
+| チケットを起票・更新・引き継ぐ | [共通チケット規則](AGENTS/common/tickets.md) |
+| Cloudflare Workers へ公開する | [共通 Cloudflare 公開スキル](AGENTS/skills/cloudflare-web-deploy/SKILL.md) |
+| ほかの専門スキルが必要になった | [条件付き共通スキルの目次](AGENTS/skills/INDEX.md)から該当するものだけ選ぶ |
+
+## このリポジトリでだけ適用
+
+プロジェクトの仕様や運用に影響する場合は、[プロジェクト固有の規則](docs/project/project-rules.md)の該当節を読む。
 ```
 
 技術別の未使用資料や別プロジェクトの規則を、確認目的だけで一括して読み込まない。

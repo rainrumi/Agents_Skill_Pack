@@ -6,6 +6,7 @@
 |---|---|
 | 共通の基本作業 | [共通原則](common/core.md) |
 | 共通の実装依頼 | [共通実装フロー](common/implementation-flow.md) |
+| 実装計画書のExcel管理・閲覧 | [計画書ビューアとExcel一覧](implementation-plan-viewer/README.md) |
 | Unity | [Unity](unity/unity.md) |
 | Godot | [Godot](godot/godot.md) |
 | その他のコーディング | [コーディング](coding/coding.md) |

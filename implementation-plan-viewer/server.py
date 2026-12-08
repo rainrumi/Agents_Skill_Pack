@@ -1,5 +1,6 @@
 import argparse
 import json
+import posixpath
 import re
 import subprocess
 from difflib import SequenceMatcher
@@ -7,11 +8,17 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
 
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DOCS = ROOT / "docs"
+PLAN_FOLDER = DOCS / "plans"
+PLAN_INDEX = PLAN_FOLDER / "plan-index.xlsx"
+SPREADSHEET_NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+)$")
 STATUS = re.compile(
     r"^\s*(?:-\s*)?\*{0,2}(?:実装(?:計画(?:書)?)?の?)?承認(?:状態|状況)"
@@ -98,11 +105,75 @@ def plan_overview(body):
     return {"assignee": assignee, "changes": [summary_field] if summary_field else changes or purpose}
 
 
+def excel_approvals(index):
+    try:
+        with ZipFile(index) as book:
+            workbook = ElementTree.fromstring(book.read("xl/workbook.xml"))
+            relationships = ElementTree.fromstring(book.read("xl/_rels/workbook.xml.rels"))
+            sheet = workbook.find(".//s:sheet[@name='実装計画書一覧']", SPREADSHEET_NS)
+            if sheet is None:
+                raise ValueError("シート「実装計画書一覧」がありません")
+            relation = next(item for item in relationships if item.get("Id") == sheet.get(REL_ID))
+            target = relation.attrib["Target"]
+            sheet_path = target.lstrip("/") if target.startswith("/") else posixpath.join("xl", target)
+            rows = ElementTree.fromstring(book.read(posixpath.normpath(sheet_path))).findall(
+                "s:sheetData/s:row", SPREADSHEET_NS
+            )
+            strings = []
+            if "xl/sharedStrings.xml" in book.namelist():
+                shared = ElementTree.fromstring(book.read("xl/sharedStrings.xml"))
+                strings = ["".join(part.text or "" for part in item.iterfind(".//s:t", SPREADSHEET_NS))
+                           for item in shared]
+    except FileNotFoundError:
+        return None
+    except (BadZipFile, ElementTree.ParseError, KeyError, StopIteration) as error:
+        raise ValueError("計画書のExcel一覧を読み込めません。Excelを保存してから更新してください。") from error
+
+    columns = {}
+    records = {}
+    for row in rows:
+        cells = {}
+        for cell in row.findall("s:c", SPREADSHEET_NS):
+            column = cell.get("r", "").rstrip("0123456789")
+            value = cell.findtext("s:v", "", SPREADSHEET_NS)
+            kind = cell.get("t")
+            if kind == "s":
+                try:
+                    value = strings[int(value)]
+                except (IndexError, ValueError) as error:
+                    raise ValueError("計画書のExcel一覧に読み込めないセルがあります。") from error
+            elif kind == "inlineStr":
+                value = "".join(part.text or "" for part in cell.iterfind("s:is//s:t", SPREADSHEET_NS))
+            cells[column] = value.strip()
+        if not columns:
+            columns = {value: column for column, value in cells.items()}
+            if not {"保存先", "承認状態"}.issubset(columns):
+                raise ValueError("計画書のExcel一覧に「保存先」または「承認状態」の列がありません。")
+            continue
+        key = cells.get(columns["保存先"], "").replace("\\", "/")
+        if not key:
+            continue
+        if key in records:
+            raise ValueError(f"計画書のExcel一覧に同じ保存先が複数あります。 {key}")
+        records[key] = APPROVAL.get(cells.get(columns["承認状態"]), "unknown")
+    if not columns:
+        raise ValueError("計画書のExcel一覧に見出しがありません。")
+    return records
+
+
 def read_plans():
     plans = {}
-    for path in sorted(DOCS.rglob("*.md")):
+    approvals = excel_approvals(PLAN_INDEX)
+    if approvals is None:
+        paths = sorted(DOCS.rglob("*.md"))
+    else:
+        paths = sorted(set(PLAN_FOLDER.rglob("*.md")) | {ROOT / key for key in approvals})
+    for path in paths:
         if not path.resolve().is_relative_to(DOCS) or path.is_symlink():
             continue
+        if path.suffix.lower() != ".md" or path.name.lower() in {"readme.md", "agents.md"}:
+            continue
+        key = path.resolve().relative_to(ROOT).as_posix()
         try:
             body = path.read_text(encoding="utf-8-sig")
             modified = path.stat().st_mtime
@@ -110,14 +181,16 @@ def read_plans():
             continue
         lines = list(markdown_lines(body))
         title = next((line[2:].strip() for _, line in lines if line.startswith("# ")), path.stem)
-        if not (PLAN_NAME.search(path.stem) or re.search(r"実装\s*計画", title)):
-            continue
-        status = "unknown"
-        for _, line in lines:
-            match = STATUS.fullmatch(line)
-            if match:
-                status = APPROVAL.get(match[1], "unknown")
-        key = path.relative_to(ROOT).as_posix()
+        if approvals is None:
+            if not (PLAN_NAME.search(path.stem) or re.search(r"実装\s*計画", title)):
+                continue
+            status = "unknown"
+            for _, line in lines:
+                match = STATUS.fullmatch(line)
+                if match:
+                    status = APPROVAL.get(match[1], "unknown")
+        else:
+            status = approvals.get(key, "unknown")
         plans[key] = {
             "id": key,
             "title": title,
@@ -327,7 +400,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="実装計画書のローカルビューア",
-        epilog="承認状態を表示するには、計画書に「承認状態: 未承認」または「承認状態: 承認済み」と記載します。",
+        epilog="docs/plans/plan-index.xlsx があれば、保存先と承認状態をExcel一覧から読み込みます。",
     )
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()

@@ -10,6 +10,7 @@
 | コードの自己点検・他担当レビュー | [code-review](code-review/SKILL.md) |
 | Gitでコミット・プッシュ・反映確認まで行う | [scoped-git-delivery](scoped-git-delivery/SKILL.md) |
 | Cloudflare Workers に Web成果物を公開する | [cloudflare-web-deploy](cloudflare-web-deploy/SKILL.md) |
+| 実装計画書をCloudflareの認証付きビューアに配信する | [cloudflare-plan-publish](cloudflare-plan-publish/SKILL.md) |
 | Godotでシーン・リソースを編集する | [godot-scene-edit](godot-scene-edit/SKILL.md) |
 | Godotのテストや実行が停止する | [godot-stalled-execution](godot-stalled-execution/SKILL.md) |
 | Godot Webの配布物をエクスポートする | [godot-web-export](godot-web-export/SKILL.md) |

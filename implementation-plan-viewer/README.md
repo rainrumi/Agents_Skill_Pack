@@ -37,3 +37,6 @@ python -B AGENTS/implementation-plan-viewer/export_static.py 出力先/planner.z
 ```
 
 ZIPをすべて展開すると、ローカルサーバーを起動せずに `index.html` を直接開けます。Cloudflare Workersでは同じ展開先をStatic Assetsのディレクトリに指定します。Cloudflare PagesのDirect UploadではZIPを直接アップロードできます。静的サイトには書き出した時点の計画書・承認状態・計画書内の比較を含めます。更新時は再書き出しと再アップロードが必要です。公開対象にコードや内部資料を含む場合は、デプロイ先とデプロイ固有のURLを認証で保護してください。
+
+一覧は起動時に読み込みます。計画書の本文・比較は選択時、全文検索に必要な本文は初回検索時に読み込みます。ZIPの `data/` 以下も含めてすべて展開・配信してください。
+共通Workerを更新するときは、対象プロジェクトのHTMLと `data/` を同じ書き出しから配信し、他プロジェクトのパスとデータも残します。共通の `viewer.js` は旧形式の書き出しにも対応します。

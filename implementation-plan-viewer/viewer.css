@@ -482,8 +482,8 @@ code { font-family: var(--mono); }
   font: 14px/22px var(--mono);
 }
 .diff-mark { color: inherit; font-weight: 700; text-align: center; user-select: none; }
-.diff-cell .number { text-align: right; padding-inline: 5px; color: var(--muted); user-select: none; }
-.diff-cell code { white-space: pre-wrap; overflow-wrap: anywhere; padding-inline: 5px 9px; }
+.diff-cell .number { grid-column: 2; text-align: right; padding-inline: 5px; color: var(--muted); user-select: none; }
+.diff-cell code { grid-column: 3; white-space: pre-wrap; overflow-wrap: anywhere; padding-inline: 5px 9px; }
 .diff-cell.removed { background: color-mix(in srgb, #fae7e4 75%, var(--panel)); border-color: #e9c2bd; color: #782c32; }
 .diff-cell.added { background: color-mix(in srgb, #e8efe1 75%, var(--panel)); border-color: #c4d5bd; color: #325542; }
 .diff-row.changed .diff-cell { margin-block: 1px; }

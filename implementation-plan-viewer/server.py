@@ -164,44 +164,81 @@ def excel_approvals(index):
     return records
 
 
+def read_plan_file(path, approvals):
+    if path.suffix.lower() != ".md" or path.name.lower() in {"readme.md", "agents.md"} or path.is_symlink():
+        return None
+    resolved = path.resolve()
+    if not resolved.is_relative_to(DOCS):
+        return None
+    key = resolved.relative_to(ROOT).as_posix()
+    try:
+        body = path.read_text(encoding="utf-8-sig")
+        modified = path.stat().st_mtime
+    except (OSError, UnicodeDecodeError):
+        return None
+
+    lines = markdown_lines(body)
+    if approvals is None:
+        lines = list(lines)
+    title = next((line[2:].strip() for _, line in lines if line.startswith("# ")), path.stem)
+    if approvals is None:
+        if not (PLAN_NAME.search(path.stem) or re.search(r"実装\s*計画", title)):
+            return None
+        status = "unknown"
+        for _, line in lines:
+            match = STATUS.fullmatch(line)
+            if match:
+                status = APPROVAL.get(match[1], "unknown")
+    else:
+        status = approvals.get(key, "unknown")
+    return {"id": key, "title": title, "status": status, "body": body, "modified": modified}
+
+
 def read_plans():
-    plans = {}
     approvals = excel_approvals(PLAN_INDEX)
     if approvals is None:
         paths = sorted(DOCS.rglob("*.md"))
     else:
         paths = sorted(set(PLAN_FOLDER.rglob("*.md")) | {ROOT / key for key in approvals})
+    plans = {}
     for path in paths:
-        if not path.resolve().is_relative_to(DOCS) or path.is_symlink():
-            continue
-        if path.suffix.lower() != ".md" or path.name.lower() in {"readme.md", "agents.md"}:
-            continue
-        key = path.resolve().relative_to(ROOT).as_posix()
-        try:
-            body = path.read_text(encoding="utf-8-sig")
-            modified = path.stat().st_mtime
-        except (OSError, UnicodeDecodeError):
-            continue
-        lines = list(markdown_lines(body))
-        title = next((line[2:].strip() for _, line in lines if line.startswith("# ")), path.stem)
-        if approvals is None:
-            if not (PLAN_NAME.search(path.stem) or re.search(r"実装\s*計画", title)):
-                continue
-            status = "unknown"
-            for _, line in lines:
-                match = STATUS.fullmatch(line)
-                if match:
-                    status = APPROVAL.get(match[1], "unknown")
-        else:
-            status = approvals.get(key, "unknown")
-        plans[key] = {
-            "id": key,
-            "title": title,
-            "status": status,
-            "body": body,
-            "modified": modified,
-        }
+        plan = read_plan_file(path, approvals)
+        if plan is not None:
+            plans[plan["id"]] = plan
     return plans
+
+
+def ordered_plans():
+    return sorted(read_plans().values(), key=lambda plan: (-plan["modified"], plan["id"]))
+
+
+def plan_metadata(plan):
+    return {key: plan[key] for key in ("id", "title", "status")}
+
+
+def read_plan(plan_id):
+    approvals = excel_approvals(PLAN_INDEX)
+    path = ROOT / plan_id
+    if not path.is_relative_to(DOCS) or ".." in path.parts:
+        return None
+    if path.relative_to(ROOT).as_posix() != plan_id:
+        return None
+
+    if approvals is None:
+        candidate_paths = [path] if path.match("*.md") else []
+    elif (path.is_relative_to(PLAN_FOLDER) and path.match("*.md")) or plan_id in approvals:
+        candidate_paths = [path]
+    else:
+        # An Excel row may resolve to this ID through a differently written path.
+        candidate_paths = sorted(
+            candidate for candidate in (ROOT / key for key in approvals) if candidate.resolve() == path
+        )
+
+    for candidate in reversed(candidate_paths):
+        plan = read_plan_file(candidate, approvals)
+        if plan is not None and plan["id"] == plan_id:
+            return plan
+    return None
 
 
 def embedded_comparisons(body):
@@ -422,7 +459,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
             name, mime = ASSETS[url.path]
             self.reply((HERE / name).read_bytes(), mime)
             return
-        if url.path not in ("/api/plans", "/api/plan", "/api/compare"):
+        if url.path not in ("/api/catalog", "/api/search", "/api/plans", "/api/plan", "/api/compare"):
             self.json_reply({"error": "ページが見つかりません。"}, HTTPStatus.NOT_FOUND)
             return
         try:
@@ -431,15 +468,19 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self.json_reply({"error": str(error)}, HTTPStatus.BAD_REQUEST)
 
     def serve_api(self, route, query):
-        plans = read_plans()
-        if route == "/api/plans":
-            self.json_reply(sorted(plans.values(), key=lambda plan: (-plan["modified"], plan["id"])))
+        if route == "/api/catalog":
+            self.json_reply([plan_metadata(plan) for plan in ordered_plans()])
             return
-        plan_id = query.get("id", [""])[0]
-        if plan_id not in plans:
+        if route == "/api/search":
+            self.json_reply({key: plan["body"] for key, plan in read_plans().items()})
+            return
+        if route == "/api/plans":
+            self.json_reply(ordered_plans())
+            return
+        plan = read_plan(query.get("id", [""])[0])
+        if plan is None:
             self.json_reply({"error": "計画書が見つかりません。"}, HTTPStatus.NOT_FOUND)
             return
-        plan = plans[plan_id]
         details = plan_details(plan["body"])
         if route == "/api/plan":
             self.json_reply({**plan, **details})

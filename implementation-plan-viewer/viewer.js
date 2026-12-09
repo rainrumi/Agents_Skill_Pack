@@ -6,10 +6,31 @@ const tabIds = ["read", "changes-only"];
 const openGroups = new Set();
 const isStatic = document.querySelector('meta[name="plan-viewer-static"]') !== null;
 const mobileLayout = matchMedia("(max-width: 700px), (max-width: 960px) and (pointer: coarse)");
+const archive = globalThis.planViewerArchive;
+const staticCatalog = archive?.catalog;
+const staticFiles = new Map();
+const staticLoads = new Map();
+const plansById = new Map();
+const listGroups = new Map();
+const searchIndex = new Map();
 const comparisonViews = new Map();
+const comparisonSlots = { read: [], "changes-only": [] };
+const renderedTabs = new Set();
 const readingStyles = new Map();
+const nextReadingStyles = new Map();
+const readingRects = new Map();
+const readingHeadings = new Map();
+const topbar = document.querySelector(".topbar");
 const readingBlendDistance = 48;
+const staticFileLimit = 6;
+const searchBatchSize = 20;
+const searchParallelism = 4;
 let plans = [];
+let listReady = false;
+let searchNotice;
+let searchVersion = 0;
+let searchActive = false;
+let searchWork;
 let selectedId = null;
 let plan = null;
 let view = "read";
@@ -21,10 +42,21 @@ let readingScripts = [];
 let readingSteps = [];
 let readingFrame = 0;
 let readingTitle;
-const readingHeightObserver = new ResizeObserver(() => {
-  measureReadingHeights();
-  queueReadingContext();
+const readingHeightObserver = new ResizeObserver(entries => {
+  const changed = [];
+  for (const record of entries) {
+    const entry = readingHeadings.get(record.target);
+    if (!entry) continue;
+    const height = record.borderBoxSize?.[0]?.blockSize ?? record.target.getBoundingClientRect().height;
+    if (height !== entry.height) changed.push([entry, height]);
+  }
+  applyReadingHeights(changed);
+  if (changed.length) queueReadingContext();
 });
+
+if (staticCatalog) {
+  archive.deliver = (file, value) => staticLoads.get(file)?.receive(value);
+}
 
 function node(tag, content, className) {
   const element = document.createElement(tag);
@@ -36,9 +68,18 @@ function node(tag, content, className) {
 async function request(route, params, signal) {
   if (isStatic) {
     signal?.throwIfAborted();
-    const archive = globalThis.planViewerArchive;
+    if (staticCatalog) {
+      if (route === "/api/catalog") return staticCatalog;
+      const entry = plansById.get(params.id);
+      if (!entry) throw new Error("計画書が見つかりません。");
+      const [bodies, detail] = await Promise.all([loadStaticFile(entry.bodyFile), loadStaticFile(entry.detailFile)]);
+      signal?.throwIfAborted();
+      const body = bodies[params.id];
+      if (typeof body !== "string") throw new Error("計画書の本文を読み込めません。");
+      return { ...entry, ...detail, body };
+    }
     if (!archive?.comparisons) throw new Error("静的データを読み込めません。ZIP全体を展開してください。");
-    if (route === "/api/plans") return archive.plans;
+    if (route === "/api/catalog") return archive.plans;
     const entry = archive.byId[params.id];
     if (!entry) throw new Error("計画書が見つかりません。");
     return { ...entry, ...archive.details[params.id], comparisons: archive.comparisons[params.id] ?? [] };
@@ -49,47 +90,176 @@ async function request(route, params, signal) {
   return payload;
 }
 
+function loadStaticFile(file) {
+  if (staticFiles.has(file)) {
+    const value = staticFiles.get(file);
+    staticFiles.delete(file);
+    staticFiles.set(file, value);
+    return Promise.resolve(value);
+  }
+  const inFlight = staticLoads.get(file);
+  if (inFlight) return inFlight.promise;
+  const script = document.createElement("script");
+  let value;
+  const promise = new Promise((resolve, reject) => {
+    const finish = () => {
+      staticLoads.delete(file);
+      script.remove();
+      if (value === undefined) {
+        reject(new Error("計画書のデータを読み込めません。ZIP全体を展開するか、もう一度お試しください。"));
+        return;
+      }
+      staticFiles.set(file, value);
+      if (staticFiles.size > staticFileLimit) staticFiles.delete(staticFiles.keys().next().value);
+      resolve(value);
+    };
+    script.onload = finish;
+    script.onerror = finish;
+    script.src = file;
+  });
+  staticLoads.set(file, { promise, receive: data => { value = data; } });
+  document.head.append(script);
+  return promise;
+}
+
 function normalized(text) {
   return text.normalize("NFKC").toLocaleLowerCase("ja");
 }
 
-function visiblePlans() {
-  const words = normalized(el("search").value).trim().split(/\s+/).filter(Boolean);
-  return plans.filter(item => words.every(word => item.search.includes(word)));
+async function indexSearchRows(entries, bodyFor) {
+  let count = 0;
+  for (const item of entries) {
+    if (!searchActive) return;
+    if (searchIndex.has(item.id)) continue;
+    const body = bodyFor(item);
+    if (typeof body !== "string") throw new Error("計画書の本文を読み込めません。");
+    searchIndex.set(item.id, normalized(`${item.title} ${item.id} ${body}`));
+    if (++count % searchBatchSize === 0) await new Promise(resolve => setTimeout(resolve, 0));
+  }
 }
 
-function renderList() {
-  const visible = visiblePlans();
-  const searching = Boolean(el("search").value.trim());
+async function buildSearchIndex() {
+  if (staticCatalog) {
+    const batches = new Map();
+    for (const item of plans) {
+      if (searchIndex.has(item.id)) continue;
+      if (!batches.has(item.bodyFile)) batches.set(item.bodyFile, []);
+      batches.get(item.bodyFile).push(item);
+    }
+    const remaining = batches.entries();
+    let failed = false;
+    async function indexNext() {
+      try {
+        while (searchActive && !failed) {
+          const batch = remaining.next();
+          if (batch.done) return;
+          const [file, entries] = batch.value;
+          const bodies = await loadStaticFile(file);
+          await indexSearchRows(entries, item => bodies[item.id]);
+        }
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+    const results = await Promise.allSettled(Array.from({ length: Math.min(searchParallelism, batches.size) }, indexNext));
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
+    return;
+  }
+  const bodies = isStatic ? null : await request("/api/search");
+  await indexSearchRows(plans, item => isStatic ? item.body : bodies[item.id]);
+}
+
+function showSearchNotice(text, visible) {
+  if (searchNotice.textContent !== text) searchNotice.textContent = text;
+  if (searchNotice.hidden === visible) searchNotice.hidden = !visible;
+}
+
+async function searchPlans() {
+  const version = ++searchVersion;
+  if (!listReady) return;
+  const query = el("search").value;
+  const searching = Boolean(query.trim());
+  const words = normalized(query).trim().split(/\s+/).filter(Boolean);
+  searchActive = words.length > 0;
+  if (!searchActive) {
+    renderList(words, searching);
+    return;
+  }
+  while (version === searchVersion && searchIndex.size !== plans.length) {
+    try {
+      searchWork ??= buildSearchIndex().finally(() => { searchWork = null; });
+      await searchWork;
+    } catch {
+      if (version === searchVersion) {
+        showSearchNotice("検索データを読み込めません。もう一度お試しください。", true);
+      }
+      return;
+    }
+  }
+  if (version === searchVersion) renderList(words, searching);
+}
+
+function createPlanList() {
   const list = el("plans");
-  list.replaceChildren();
+  const fragments = document.createDocumentFragment();
   for (const [status, label] of Object.entries(statuses)) {
-    const matching = visible.filter(item => item.status === status);
     const group = node("details", null, "plan-group");
     group.id = `group-${status}`;
-    group.open = searching ? matching.length > 0 : openGroups.has(status);
+    group.open = openGroups.has(status);
     const heading = node("summary");
     heading.append(node("span", label));
-    const badge = node("span", matching.length, status === "pending" && matching.length ? "badge" : "group-count");
-    badge.setAttribute("aria-label", `${matching.length}件`);
+    const badge = node("span");
     heading.append(badge, node("span", null, "chevron"));
     heading.addEventListener("click", () => {
       if (group.open) openGroups.delete(status);
       else openGroups.add(status);
     });
     const entries = node("div", null, "group-plans");
-    for (const item of matching) {
-      const button = node("button", item.title, "plan");
-      button.type = "button";
-      button.dataset.id = item.id;
-      entries.append(button);
-    }
-    if (!matching.length) entries.append(node("p", "該当なし", "notice group-empty"));
     group.append(heading, entries);
-    list.append(group);
+    fragments.append(group);
+    listGroups.set(status, { group, badge, entries, empty: node("p", "該当なし", "notice group-empty"), count: -1 });
   }
-  if (searching && !visible.length) list.append(node("p", "該当する計画書はありません。", "notice"));
-  markSelection();
+  for (const item of plans) {
+    const button = node("button", item.title, "plan");
+    button.type = "button";
+    button.dataset.id = item.id;
+    item.button = button;
+    listGroups.get(item.status)?.entries.append(button);
+  }
+  for (const { entries, empty } of listGroups.values()) entries.append(empty);
+  searchNotice = node("p", "該当する計画書はありません。", "notice");
+  searchNotice.hidden = true;
+  fragments.append(searchNotice);
+  list.append(fragments);
+  listReady = true;
+}
+
+function renderList(words, searching) {
+  const counts = { pending: 0, approved: 0, unknown: 0 };
+  let visible = 0;
+  for (const item of plans) {
+    const show = !words.length || words.every(word => searchIndex.get(item.id).includes(word));
+    if (item.button.hidden === show) item.button.hidden = !show;
+    if (show) {
+      counts[item.status]++;
+      visible++;
+    }
+  }
+  for (const [status, entry] of listGroups) {
+    const count = counts[status];
+    if (entry.count !== count) {
+      entry.count = count;
+      entry.badge.textContent = String(count);
+      entry.badge.className = status === "pending" && count ? "badge" : "group-count";
+      entry.badge.setAttribute("aria-label", `${count}件`);
+      entry.empty.hidden = count > 0;
+    }
+    const open = searching ? count > 0 : openGroups.has(status);
+    if (entry.group.open !== open) entry.group.open = open;
+  }
+  showSearchNotice("該当する計画書はありません。", searching && visible === 0);
 }
 
 function renderSidebar() {
@@ -116,20 +286,30 @@ function showMobilePlan() {
   el("main").focus({ preventScroll: true });
 }
 
+function readingRect(element) {
+  let rect = readingRects.get(element);
+  if (!rect) {
+    rect = element.getBoundingClientRect();
+    readingRects.set(element, rect);
+  }
+  return rect;
+}
+
 function readingOrigin({ section, anchor, inset }) {
-  return anchor ? anchor.getBoundingClientRect().bottom + inset : section.getBoundingClientRect().top + inset;
+  return anchor ? readingRect(anchor).bottom + inset : readingRect(section).top + inset;
 }
 
 function readingStyle(entry, top) {
   const { heading, section, body } = entry;
-  const bounds = heading.getBoundingClientRect();
+  if (body && !section.open) return null;
+  const bounds = readingRect(heading);
   const origin = readingOrigin(entry);
-  if (!bounds.height || section.matches("details:not([open])")) return null;
-  const inScope = section.getBoundingClientRect().bottom > top;
+  if (!bounds.height) return null;
+  const inScope = readingRect(section).bottom > top;
   const progress = inScope ? Math.max(0, Math.min(1, 1 - (origin - top) / readingBlendDistance)) : 0;
   let clip = 0;
   if (body && origin <= top) {
-    const bodyBounds = body.getBoundingClientRect();
+    const bodyBounds = readingRect(body);
     clip = Math.min(bodyBounds.height, Math.max(0, Math.max(top, bounds.bottom) - bodyBounds.top));
   }
   if (!progress && !clip) return null;
@@ -145,7 +325,8 @@ function collectReadingStyles(entries, top, styles) {
     if (readingOrigin(entry) <= top + (entry.script?.height ?? 0)) first = middle + 1;
     else last = middle;
   }
-  for (const entry of entries.slice(Math.max(0, first - 1), first + 1)) {
+  for (let index = Math.max(0, first - 1); index < Math.min(entries.length, first + 1); index++) {
+    const entry = entries[index];
     const style = readingStyle(entry, top + (entry.script?.height ?? 0));
     if (style) styles.set(entry.heading, style);
   }
@@ -153,16 +334,18 @@ function collectReadingStyles(entries, top, styles) {
 
 function updateReadingContext() {
   readingFrame = 0;
-  const styles = new Map();
+  readingRects.clear();
+  nextReadingStyles.clear();
   const topbarInset = !mobileLayout.matches && !sidebarClosed
-    ? Math.max(0, document.querySelector(".topbar").getBoundingClientRect().bottom)
+    ? Math.max(0, readingRect(topbar).bottom)
     : null;
   const title = readingTitle && readingStyle(readingTitle, 0);
   if (title) {
-    styles.set(readingTitle.heading, title);
-    collectReadingStyles(readingScripts, readingTitle.height, styles);
-    collectReadingStyles(readingSteps, readingTitle.height, styles);
+    nextReadingStyles.set(readingTitle.heading, title);
+    collectReadingStyles(readingScripts, readingTitle.height, nextReadingStyles);
+    collectReadingStyles(readingSteps, readingTitle.height, nextReadingStyles);
   }
+  readingRects.clear();
 
   if (topbarInset !== null) {
     const sidebarStyle = el("sidebar").style;
@@ -172,13 +355,13 @@ function updateReadingContext() {
     }
   }
   for (const [heading, previous] of readingStyles) {
-    if (styles.has(heading)) continue;
+    if (nextReadingStyles.has(heading)) continue;
     heading.style.removeProperty("--reading-scale");
     heading.style.removeProperty("--reading-tone");
     previous.body?.style.removeProperty("--reading-body-clip");
     readingStyles.delete(heading);
   }
-  for (const [heading, style] of styles) {
+  for (const [heading, style] of nextReadingStyles) {
     const previous = readingStyles.get(heading);
     if (previous?.progress !== style.progress) {
       heading.style.setProperty("--reading-scale", 1 - 0.2 * style.progress);
@@ -196,13 +379,10 @@ function queueReadingContext() {
   if (!readingFrame) readingFrame = requestAnimationFrame(updateReadingContext);
 }
 
-function measureReadingHeights() {
-  for (const entry of [readingTitle, ...readingScripts]) {
-    if (!entry) continue;
-    const height = entry.heading.getBoundingClientRect().height;
-    if (height === entry.height) continue;
+function applyReadingHeights(changed) {
+  for (const [entry, height] of changed) {
     entry.height = height;
-    entry.section.style.setProperty(entry === readingTitle ? "--reading-title-height" : "--reading-script-height", `${height}px`);
+    entry.section.style.setProperty(entry.heightProperty, `${height}px`);
   }
 }
 
@@ -213,10 +393,14 @@ function indexReadingContext() {
   readingTitle = {
     heading: title, section: el("selected"), anchor: el("path"),
     inset: parseFloat(getComputedStyle(title).marginTop),
+    heightProperty: "--reading-title-height",
   };
   readingScripts = Array.from(panel.querySelectorAll(scriptSelector), section => {
     const heading = section.querySelector(".reading-script-heading");
-    return { section, heading, inset: parseFloat(getComputedStyle(heading).marginTop) };
+    return {
+      section, heading, inset: parseFloat(getComputedStyle(heading).marginTop),
+      heightProperty: "--reading-script-height",
+    };
   });
   const scripts = new Map(readingScripts.map(entry => [entry.section, entry]));
   readingSteps = Array.from(panel.querySelectorAll(".plan-step"), section => ({
@@ -224,17 +408,22 @@ function indexReadingContext() {
     script: scripts.get(section.closest(scriptSelector)),
   }));
   readingHeightObserver.disconnect();
-  readingHeightObserver.observe(title);
-  for (const { heading } of readingScripts) readingHeightObserver.observe(heading);
-  measureReadingHeights();
+  readingHeadings.clear();
+  const changed = [];
+  for (const entry of [readingTitle, ...readingScripts]) {
+    readingHeadings.set(entry.heading, entry);
+    changed.push([entry, entry.heading.getBoundingClientRect().height]);
+    readingHeightObserver.observe(entry.heading, { box: "border-box" });
+  }
+  applyReadingHeights(changed);
   queueReadingContext();
 }
 
-function markSelection() {
-  for (const button of el("plans").querySelectorAll("button")) {
-    if (button.dataset.id === selectedId) button.setAttribute("aria-current", "true");
-    else button.removeAttribute("aria-current");
-  }
+function markSelection(id) {
+  if (id === selectedId) return;
+  plansById.get(selectedId)?.button.removeAttribute("aria-current");
+  selectedId = id;
+  plansById.get(id)?.button.setAttribute("aria-current", "true");
 }
 
 function appendInline(parent, text) {
@@ -290,10 +479,9 @@ function createStep(title) {
 }
 
 function registerComparison(target, comparison, tab) {
-  if (!comparisonViews.has(comparison)) comparisonViews.set(comparison, { slots: {} });
-  const entry = comparisonViews.get(comparison);
+  if (!comparisonViews.has(comparison)) comparisonViews.set(comparison, {});
   const slot = document.createComment("code comparison");
-  entry.slots[tab] = slot;
+  comparisonSlots[tab].push({ comparison, slot, entry: comparisonViews.get(comparison) });
   target.append(slot);
 }
 
@@ -445,15 +633,19 @@ function renderMarkdown(body, comparisons) {
 }
 
 function renderView() {
+  if (!plan) return;
   for (const id of tabIds) {
     el(id).setAttribute("aria-selected", String(id === view));
     el(id).tabIndex = id === view ? 0 : -1;
   }
+  if (!renderedTabs.has(view)) {
+    if (view === "read") renderCode(plan.comparisons);
+    else renderMarkdown(plan.body, plan.comparisons);
+    renderedTabs.add(view);
+  }
   el("body").hidden = view !== "read";
   el("comparison").hidden = view === "read";
-  for (const [comparison, entry] of comparisonViews) {
-    const slot = entry.slots[view];
-    if (!slot) continue;
+  for (const { comparison, slot, entry } of comparisonSlots[view]) {
     entry.board ??= renderBeforeAfter(comparison);
     if (slot.nextSibling !== entry.board) slot.after(entry.board);
   }
@@ -462,9 +654,8 @@ function renderView() {
 
 async function selectPlan(id) {
   planRequest?.abort();
-  selectedId = id;
   plan = null;
-  markSelection();
+  markSelection(id);
   el("selected").hidden = true;
   queueReadingContext();
   el("message").hidden = false;
@@ -484,8 +675,9 @@ async function selectPlan(id) {
     el("copy-status").textContent = "";
     renderOverview(plan.overview);
     comparisonViews.clear();
-    renderMarkdown(plan.body, plan.comparisons);
-    renderCode(plan.comparisons);
+    renderedTabs.clear();
+    for (const slots of Object.values(comparisonSlots)) slots.length = 0;
+    el(view === "read" ? "changes-body" : "body").replaceChildren();
     el("message").hidden = true;
     el("selected").hidden = false;
     renderView();
@@ -500,16 +692,14 @@ function diffCell(line, kind, previous, next) {
     if (kind !== "context") {
       cell.classList.toggle("joined-above", previous?.[0] === line[0] - 1);
       cell.classList.toggle("joined-below", next?.[0] === line[0] + 1);
-    }
-    const marker = node("span", { added: "+", removed: "−" }[kind], "diff-mark");
-    if (kind === "context") marker.setAttribute("aria-hidden", "true");
-    else {
+      const marker = node("span", kind === "added" ? "+" : "−", "diff-mark");
       marker.setAttribute("role", "img");
       marker.setAttribute("aria-label", kind === "added" ? "追加" : "削除");
+      cell.append(marker);
     }
     const number = node("span", line[0], "number");
     number.setAttribute("aria-hidden", "true");
-    cell.append(marker, number, node("code", line[1] || "\u00a0"));
+    cell.append(number, node("code", line[1] || "\u00a0"));
   } else cell.setAttribute("aria-hidden", "true");
   return cell;
 }
@@ -573,16 +763,18 @@ function renderCode(comparisons) {
 
 async function start() {
   try {
-    plans = (await request("/api/plans")).map(item => ({
-      ...item, search: normalized(`${item.title} ${item.id} ${item.body}`),
-    }));
-    pendingCount = plans.filter(item => item.status === "pending").length;
+    plans = await request("/api/catalog");
+    for (const item of plans) {
+      plansById.set(item.id, item);
+      if (item.status === "pending") pendingCount++;
+    }
     el("pending-count").textContent = String(pendingCount);
     el("sidebar-pending-count").textContent = String(pendingCount);
     renderSidebar();
     if (pendingCount) openGroups.add("pending");
     if (plans.length) openGroups.add(plans[0].status);
-    renderList();
+    createPlanList();
+    searchPlans();
     if (plans.length) await selectPlan(plans[0].id);
     else {
       el("message").textContent = "計画書が見つかりません。";
@@ -600,7 +792,7 @@ el("plans").addEventListener("click", event => {
   if (mobileLayout.matches) showMobilePlan();
   if (button.dataset.id !== selectedId || !plan) selectPlan(button.dataset.id);
 });
-el("search").addEventListener("input", renderList);
+el("search").addEventListener("input", searchPlans);
 el("copy-approval").addEventListener("click", async () => {
   const current = plan;
   const text = el("approval-text").textContent;
@@ -625,7 +817,7 @@ el("open-sidebar").addEventListener("click", () => {
   if (mobileLayout.matches) {
     mobileListClosed = false;
     renderSidebar();
-    const current = el("plans").querySelector('button[aria-current="true"]');
+    const current = plansById.get(selectedId)?.button;
     (current?.getClientRects().length ? current : el("close-sidebar")).focus({ preventScroll: true });
     return;
   }
@@ -641,7 +833,7 @@ el("selected").addEventListener("transitionend", queueReadingContext);
 el("pending").addEventListener("click", () => {
   openGroups.add("pending");
   el("search").value = "";
-  renderList();
+  searchPlans();
   const summary = el("group-pending").querySelector("summary");
   summary.focus();
   summary.scrollIntoView({ block: "nearest" });

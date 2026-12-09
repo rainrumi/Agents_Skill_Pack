@@ -4,12 +4,15 @@ const el = id => document.getElementById(id);
 const statuses = { pending: "未承認", approved: "承認済み", unknown: "不明" };
 const tabIds = ["read", "compare", "changes-only"];
 const openGroups = new Set();
+const isStatic = document.querySelector('meta[name="plan-viewer-static"]') !== null;
+const mobileLayout = matchMedia("(max-width: 700px), (max-width: 960px) and (pointer: coarse)");
 let plans = [];
 let selectedId = null;
 let plan = null;
 let difference = null;
 let view = "read";
 let sidebarClosed = false;
+let mobileListClosed = false;
 let pendingCount = 0;
 let planRequest;
 let comparisonRequest;
@@ -22,6 +25,18 @@ function node(tag, content, className) {
 }
 
 async function request(route, params, signal) {
+  if (isStatic) {
+    signal?.throwIfAborted();
+    const archive = globalThis.planViewerArchive;
+    if (!archive?.comparisons) throw new Error("静的データを読み込めません。ZIP全体を展開してください。");
+    if (route === "/api/plans") return archive.plans;
+    const entry = archive.byId[params.id];
+    if (!entry) throw new Error("計画書が見つかりません。");
+    if (route === "/api/plan") return { ...entry, ...archive.details[params.id] };
+    const comparison = archive.comparisons[params.id]?.[params.code];
+    if (!comparison) throw new Error("比較するコードが見つかりません。");
+    return comparison;
+  }
   const response = await fetch(`${route}?${new URLSearchParams(params)}`, { signal });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || "読み込みに失敗しました。");
@@ -72,16 +87,26 @@ function renderList() {
 }
 
 function renderSidebar() {
-  el("workspace").classList.toggle("sidebar-closed", sidebarClosed);
-  el("open-sidebar").hidden = !sidebarClosed;
-  el("pending").hidden = sidebarClosed || pendingCount === 0;
+  const isMobile = mobileLayout.matches;
+  const closed = isMobile ? mobileListClosed : sidebarClosed;
+  el("workspace").classList.toggle("sidebar-closed", closed);
+  el("open-sidebar").hidden = !closed;
+  el("pending").hidden = closed || pendingCount === 0;
   el("sidebar-pending-count").hidden = pendingCount === 0;
   el("open-sidebar").setAttribute(
     "aria-label",
     pendingCount ? `計画書一覧を開く、未承認${pendingCount}件` : "計画書一覧を開く",
   );
-  el("close-sidebar").setAttribute("aria-expanded", String(!sidebarClosed));
-  el("sidebar").inert = sidebarClosed;
+  el("close-sidebar").setAttribute("aria-expanded", String(!closed));
+  el("sidebar").inert = closed;
+  el("main").inert = isMobile && !closed;
+}
+
+function showMobilePlan() {
+  mobileListClosed = true;
+  renderSidebar();
+  window.scrollTo(0, 0);
+  el("main").focus({ preventScroll: true });
 }
 
 function markSelection() {
@@ -409,27 +434,46 @@ async function start() {
     if (plans.length) openGroups.add(plans[0].status);
     renderList();
     if (plans.length) await selectPlan(plans[0].id);
-    else el("message").textContent = "計画書が見つかりません。";
+    else {
+      el("message").textContent = "計画書が見つかりません。";
+      if (mobileLayout.matches) showMobilePlan();
+    }
   } catch (error) {
     el("message").textContent = error.message;
+    if (mobileLayout.matches) showMobilePlan();
   }
 }
 
 el("plans").addEventListener("click", event => {
   const button = event.target.closest("button[data-id]");
-  if (button && (button.dataset.id !== selectedId || !plan)) selectPlan(button.dataset.id);
+  if (!button) return;
+  if (mobileLayout.matches) showMobilePlan();
+  if (button.dataset.id !== selectedId || !plan) selectPlan(button.dataset.id);
 });
 el("search").addEventListener("input", renderList);
 el("close-sidebar").addEventListener("click", () => {
+  if (mobileLayout.matches) {
+    showMobilePlan();
+    el("open-sidebar").focus({ preventScroll: true });
+    return;
+  }
   sidebarClosed = true;
   renderSidebar();
   el("open-sidebar").focus({ preventScroll: true });
 });
 el("open-sidebar").addEventListener("click", () => {
+  if (mobileLayout.matches) {
+    mobileListClosed = false;
+    renderSidebar();
+    const current = el("plans").querySelector('button[aria-current="true"]');
+    (current?.getClientRects().length ? current : el("close-sidebar")).focus({ preventScroll: true });
+    return;
+  }
   sidebarClosed = false;
   renderSidebar();
   el("close-sidebar").focus({ preventScroll: true });
 });
+mobileLayout.addEventListener("change", renderSidebar);
 el("pending").addEventListener("click", () => {
   openGroups.add("pending");
   el("search").value = "";
@@ -468,4 +512,5 @@ el("after").addEventListener("change", () => {
   updateOlderVersions(el("before").value);
   loadComparison();
 });
+renderSidebar();
 start();

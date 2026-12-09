@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from server import ASSETS, HERE, PLAN_INDEX, compare_lines, embedded_comparisons, plan_overview, read_plans
+from server import ASSETS, HERE, PLAN_INDEX, plan_details, read_plans
 
 
 def export_archive(destination):
@@ -45,17 +45,11 @@ def export_archive(destination):
             details = {}
             all_comparisons = {}
             for plan in plans:
-                comparisons = embedded_comparisons(plan["body"])
-                details[plan["id"]] = {
-                    "overview": plan_overview(plan["body"]),
-                    "versions": [],
-                    "embedded": [label for label, _, _ in comparisons],
-                    "matchesLatest": False,
-                }
+                data = plan_details(plan["body"])
+                comparisons = data.pop("comparisons")
+                details[plan["id"]] = data
                 if comparisons:
-                    all_comparisons[plan["id"]] = [
-                        compare_lines(previous, current, document=False) for _, previous, current in comparisons
-                    ]
+                    all_comparisons[plan["id"]] = comparisons
             write_data("details", details)
             write_data("comparisons", all_comparisons)
         temporary.replace(destination)

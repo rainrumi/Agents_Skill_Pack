@@ -20,66 +20,40 @@
   </header>
   <div id="workspace" class="workspace">
     <aside id="sidebar" class="sidebar" aria-label="計画書一覧">
-      <div class="sidebar-title">
-        <h2>計画書一覧</h2>
-        <button id="close-sidebar" class="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="計画書一覧をしまう" title="計画書一覧をしまう">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16m6-11-3 3 3 3"/></svg>
-        </button>
-      </div>
       <label class="search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
         <input id="search" type="search" placeholder="計画書を検索" aria-label="計画書を検索">
       </label>
       <div id="plans"></div>
+      <div class="sidebar-footer">
+        <button id="close-sidebar" class="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="計画書一覧をしまう" title="計画書一覧をしまう">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16m6-11-3 3 3 3"/></svg>
+        </button>
+      </div>
     </aside>
     <main id="main" tabindex="-1">
       <p id="message" class="notice" role="status">計画書を読み込み中…</p>
       <section id="selected" hidden aria-labelledby="title">
-        <div class="document-header">
-          <div id="path" class="path"></div>
-          <div class="title-row"><h2 id="title"></h2><span id="status" class="status"></span></div>
-          <dl class="plan-overview" aria-label="計画書の概要">
-            <div><dt>担当</dt><dd id="overview-assignee"></dd></div>
-            <div><dt>変更内容</dt><dd id="overview-changes"></dd></div>
-          </dl>
-        </div>
+        <div id="path" class="path"></div>
+        <div id="reading-title" class="title-row"><h2 id="title"></h2><span id="status" class="status"></span></div>
+        <dl class="plan-overview" aria-label="計画書の概要">
+          <div><dt>担当</dt><dd id="overview-assignee"></dd></div>
+          <div><dt>変更内容</dt><dd id="overview-changes"></dd></div>
+        </dl>
         <div class="ribbon">
           <div id="view-tabs" class="view-tabs" role="tablist" aria-label="計画書の表示">
-            <button id="read" type="button" role="tab" aria-selected="true" aria-controls="body">本文</button>
-            <button id="compare" type="button" role="tab" aria-selected="false" aria-controls="comparison" tabindex="-1">変更箇所</button>
-            <button id="changes-only" type="button" role="tab" aria-selected="false" aria-controls="comparison" tabindex="-1">変更のみ</button>
+            <button id="read" type="button" role="tab" aria-selected="true" aria-controls="body">コード全文</button>
+            <button id="changes-only" type="button" role="tab" aria-selected="false" aria-controls="comparison" tabindex="-1">変更内容</button>
           </div>
-          <article id="body" class="paper" role="tabpanel" aria-labelledby="read" tabindex="0"></article>
-          <section id="comparison" role="tabpanel" aria-labelledby="compare" hidden>
-            <div class="comparison-tools">
-              <label id="kind-field">比較対象<select id="kind"></select></label>
-              <details id="version-settings" class="version-settings" hidden>
-                <summary>比較する版を選ぶ</summary>
-                <div class="version-fields">
-                  <label>旧版<select id="before"></select></label>
-                  <label>新版<select id="after"></select></label>
-                </div>
-              </details>
-            </div>
-            <p id="compare-message" class="notice" role="status" hidden></p>
-            <div id="diff" hidden>
-              <div class="diff-summary">
-                <div class="summary-heading">
-                  <h3>変更箇所</h3>
-                  <div class="stats"><span id="additions"></span><span id="removals"></span></div>
-                </div>
-                <div id="sections"></div>
-              </div>
-              <div id="diff-board" class="diff-board" tabindex="0" aria-label="行ごとの差分">
-                <div class="version-bar">
-                  <div><strong id="old-label">旧版</strong><span id="old-version"></span></div>
-                  <div><strong id="new-label">新版</strong><span id="new-version"></span></div>
-                </div>
-                <div id="rows" class="diff-rows"></div>
-              </div>
-            </div>
+          <section id="body" class="paper" role="tabpanel" aria-labelledby="read" tabindex="0"></section>
+          <section id="comparison" role="tabpanel" aria-labelledby="changes-only" hidden>
+            <article id="changes-body" class="paper" tabindex="0"></article>
           </section>
         </div>
+        <button id="copy-approval" class="approval-copy" type="button" aria-label="承認文をコピー" aria-describedby="approval-text">
+          <span><span id="approval-text"></span><span id="copy-status" role="status"></span></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 5H6a2 2 0 0 0-2 2v10"/></svg>
+        </button>
       </section>
     </main>
   </div>

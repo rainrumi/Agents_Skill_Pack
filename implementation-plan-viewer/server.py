@@ -2,7 +2,6 @@ import argparse
 import json
 import posixpath
 import re
-import subprocess
 from difflib import SequenceMatcher
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +26,10 @@ STATUS = re.compile(
 )
 APPROVAL = {"未承認": "pending", "承認待ち": "pending", "承認済み": "approved", "承認済": "approved"}
 PLAN_NAME = re.compile(r"(?:implementation-plan|(?:^|-)plan$|実装計画)", re.I)
+COMPARISON_SECTION = re.compile(r"^(?:■\s*)?処理(?:別|ごと|の).*?(?:前後|比較|差分)")
+COMPARISON_ID = re.compile(r"^\s*<!--\s*compare:\s*([a-zA-Z0-9_-]+)\s+(before|after)\s*-->\s*$")
+SCRIPT_HEADING = re.compile(r"^(?:□\s*)?`?([^`\s]+\.(?:cs|gd|py|js|ts|shader))`?$")
+MARKED_LINE = re.compile(r"^([ \t]*)\*\*(\S.*)\*\*$", re.M)
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 OVERVIEW_FIELD = re.compile(
     r"^\s*(?:[-*+]\s+)?(?:\*\*)?(担当(?:者)?|実装担当(?:者)?|変更概要|変更内容)"
@@ -201,51 +204,6 @@ def read_plans():
     return plans
 
 
-def git(*args):
-    try:
-        return subprocess.run(
-            ["git", "-c", "core.quotepath=false", "-c", "i18n.logOutputEncoding=UTF-8", *args],
-            cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace", timeout=8,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
-
-
-def history(path):
-    result = git("log", "--follow", "--format=%x1e%H%x1f%as%x1f%s", "--name-status", "-z", "--", path)
-    if result is None or result.returncode != 0:
-        return []
-    versions = []
-    for entry in result.stdout.split("\x1e")[1:]:
-        header, _, changes = entry.partition("\0")
-        commit, date, subject = header.strip().split("\x1f", 2)
-        fields = changes.strip("\n\0").split("\0")
-        status = fields[0]
-        if not status.startswith("D"):
-            versions.append({"id": commit, "date": date, "subject": subject, "path": path})
-        if status.startswith("R") and len(fields) == 3:
-            path = fields[1]
-    return versions
-
-
-def version_body(version):
-    result = git("show", f"{version['id']}:{version['path']}")
-    if result is None or result.returncode != 0:
-        raise ValueError("Git の版を読み込めませんでした。")
-    return result.stdout.removeprefix("\ufeff")
-
-
-def sections(body):
-    label = "本文"
-    result = [(0, label)]
-    for index, line in markdown_lines(body):
-        heading = HEADING.match(line)
-        if heading:
-            label = heading[2].strip()
-            result.append((index, label))
-    return result
-
-
 def embedded_comparisons(body):
     lines = body.splitlines()
     comparisons = []
@@ -281,27 +239,125 @@ def embedded_comparisons(body):
         if label == "変更前":
             previous = code
         elif previous is not None:
-            comparisons.append((latest_heading, previous, code))
+            comparisons.append((latest_heading, previous, MARKED_LINE.sub(r"\1\2", code)))
             previous = None
+    return diff_comparisons(body) + identified_comparisons(body) + comparisons + implicit_comparisons(body)
+
+
+def diff_comparisons(body):
+    comparisons = []
+    heading = "本文"
+    fence = None
+    patch = None
+    prefix_length = 1
+    for line in body.splitlines():
+        marker = FENCE.match(line)
+        if fence is None:
+            section = HEADING.match(line)
+            if section:
+                heading = section[2].strip()
+            if marker:
+                fence = marker[1]
+                language = marker[2].strip()
+                patch = [] if language in ("diff", "diff plan") else None
+                prefix_length = 2 if language == "diff plan" else 1
+        elif marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+            if patch and all(row.startswith((" ", "+" * prefix_length, "-" * prefix_length)) for row in patch):
+                before = "\n".join(row[1 if row[0] == " " else prefix_length:] for row in patch if row[0] != "+")
+                after = "\n".join(row[1 if row[0] == " " else prefix_length:] for row in patch if row[0] != "-")
+                comparisons.append((heading, before, after))
+            fence = None
+        elif patch is not None:
+            patch.append(line)
     return comparisons
 
 
-def compare_lines(previous, current, *, document=True):
-    left, right = previous.splitlines(), current.splitlines()
-    left_sections, right_sections = sections(previous), sections(current)
+def identified_comparisons(body):
+    lines = body.splitlines()
     groups = {}
+    latest_heading = "本文"
+    for index, line in markdown_lines(body):
+        heading = HEADING.match(line)
+        if heading:
+            latest_heading = heading[2].strip()
+        metadata = COMPARISON_ID.fullmatch(line)
+        if not metadata:
+            continue
+        key, side = metadata.groups()
+        group = groups.setdefault(key, {"heading": latest_heading, "before": [], "after": []})
+        start = index + 1
+        while start < len(lines) and not lines[start].strip():
+            start += 1
+        opening = FENCE.match(lines[start]) if start < len(lines) else None
+        if not opening:
+            group[side].append(None)
+            continue
+        for end in range(start + 1, len(lines)):
+            closing = FENCE.match(lines[end])
+            if closing and closing[1][0] == opening[1][0] and len(closing[1]) >= len(opening[1]) and not closing[2].strip():
+                group[side].append("\n".join(lines[start + 1:end]))
+                break
+        else:
+            group[side].append(None)
+    return [
+        (group["heading"], group["before"][0], MARKED_LINE.sub(r"\1\2", group["after"][0]))
+        for group in groups.values()
+        if all(len(group[side]) == 1 and group[side][0] is not None for side in ("before", "after"))
+    ]
+
+
+def implicit_comparisons(body):
+    lines = body.splitlines()
+    headings = [(index, match) for index, line in markdown_lines(body) if (match := HEADING.match(line))]
+    comparisons = []
+    in_comparison = False
+    for offset, (index, heading) in enumerate(headings):
+        if len(heading[1]) <= 2:
+            in_comparison = bool(COMPARISON_SECTION.search(heading[2]))
+            continue
+        if not in_comparison:
+            continue
+        end = headings[offset + 1][0] if offset + 1 < len(headings) else len(lines)
+        section = "\n".join(lines[index + 1:end])
+        prose = [line.strip().strip("*").rstrip("：:") for _, line in markdown_lines(section)]
+        if any(line in ("変更前", "変更後") or COMPARISON_ID.fullmatch(line) for line in prose):
+            continue
+        blocks = []
+        fence = None
+        code = []
+        has_diff = False
+        for line in lines[index + 1:end]:
+            marker = FENCE.match(line)
+            if fence is None:
+                if marker:
+                    fence = marker[1]
+                    has_diff |= marker[2].strip() in ("diff", "diff plan")
+            elif marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                blocks.append("\n".join(code))
+                code = []
+                fence = None
+            else:
+                code.append(line)
+        if has_diff:
+            continue
+        if fence is None and len(blocks) == 2:
+            before, after = blocks
+        elif fence is None and len(blocks) == 1 and any(re.match(r"変更前(?:は|[:：])\s*該当", line) for line in prose):
+            before, after = "", blocks[0]
+        elif fence is None and len(blocks) == 1 and any(re.match(r"変更後(?:は|[:：])\s*該当", line) for line in prose):
+            before, after = blocks[0], ""
+        else:
+            continue
+        comparisons.append((heading[2].strip(), before, MARKED_LINE.sub(r"\1\2", after)))
+    return comparisons
+
+
+def compare_lines(previous, current):
+    left, right = previous.splitlines(), current.splitlines()
     rows = []
     additions = removals = 0
     for operation, a, b, c, d in SequenceMatcher(None, left, right, autojunk=False).get_opcodes():
         if operation != "equal":
-            labels = []
-            if document and a != b:
-                labels.extend(affected_sections(left_sections, a, b))
-            if document and c != d:
-                labels.extend(affected_sections(right_sections, c, d))
-            first = len(rows)
-            for label in labels or ["コード"]:
-                groups.setdefault(label, first)
             removals += b - a
             additions += d - c
         for offset in range(max(b - a, d - c)):
@@ -309,20 +365,38 @@ def compare_lines(previous, current, *, document=True):
             old = [old_index + 1, left[old_index]] if old_index < b else None
             new = [new_index + 1, right[new_index]] if new_index < d else None
             rows.append([operation, old, new])
-    return {"rows": rows, "additions": additions, "removals": removals, "sections": list(groups.items())}
+    return {"rows": rows, "additions": additions, "removals": removals}
 
 
-def affected_sections(headings, start, stop):
-    active = headings[0][1]
-    labels = []
-    for index, label in headings:
-        if index <= start:
-            active = label
-        elif index < stop:
-            labels.append(label)
-        else:
-            break
-    return [active, *labels]
+def script_by_heading(body):
+    scripts = {}
+    script = None
+    script_depth = 0
+    for _, line in markdown_lines(body):
+        heading = HEADING.match(line)
+        if not heading:
+            continue
+        depth = len(heading[1])
+        title = heading[2].strip()
+        match = SCRIPT_HEADING.fullmatch(title)
+        if match:
+            script, script_depth = match[1], depth
+        elif depth <= script_depth:
+            script = None
+        if script:
+            scripts.setdefault(title, script)
+    return scripts
+
+
+def plan_details(body):
+    scripts = script_by_heading(body)
+    return {
+        "overview": plan_overview(body),
+        "comparisons": [
+            {"label": label, "script": scripts.get(label), **compare_lines(before, after)}
+            for label, before, after in embedded_comparisons(body)
+        ],
+    }
 
 
 class ViewerHandler(BaseHTTPRequestHandler):
@@ -366,35 +440,15 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self.json_reply({"error": "計画書が見つかりません。"}, HTTPStatus.NOT_FOUND)
             return
         plan = plans[plan_id]
-        versions = history(plan_id)
-        embedded = embedded_comparisons(plan["body"])
+        details = plan_details(plan["body"])
         if route == "/api/plan":
-            self.json_reply({
-                **plan,
-                "overview": plan_overview(plan["body"]),
-                "versions": [{key: value for key, value in version.items() if key != "path"} for version in versions],
-                "embedded": [item[0] for item in embedded],
-                "matchesLatest": bool(versions and version_body(versions[0]) == plan["body"]),
-            })
+            self.json_reply({**plan, **details})
             return
-        code_index = query.get("code", [None])[0]
-        if code_index is not None:
-            if not code_index.isascii() or not code_index.isdecimal() or int(code_index) >= len(embedded):
-                raise ValueError("比較するコードが見つかりません。")
-            _, before, after = embedded[int(code_index)]
-            self.json_reply(compare_lines(before, after, document=False))
-            return
-        by_id = {version["id"]: version for version in versions}
-        bodies = []
-        for side in ("before", "after"):
-            ref = query.get(side, [""])[0]
-            if ref == "working":
-                bodies.append(plan["body"])
-            elif ref in by_id:
-                bodies.append(version_body(by_id[ref]))
-            else:
-                raise ValueError("比較する版が見つかりません。")
-        self.json_reply(compare_lines(*bodies))
+        code_index = query.get("code", [""])[0]
+        comparisons = details["comparisons"]
+        if not code_index.isascii() or not code_index.isdecimal() or len(code_index) > 10 or int(code_index) >= len(comparisons):
+            raise ValueError("比較するコードが見つかりません。")
+        self.json_reply(comparisons[int(code_index)])
 
 
 if __name__ == "__main__":

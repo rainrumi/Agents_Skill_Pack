@@ -2,20 +2,29 @@
 
 const el = id => document.getElementById(id);
 const statuses = { pending: "未承認", approved: "承認済み", unknown: "不明" };
-const tabIds = ["read", "compare", "changes-only"];
+const tabIds = ["read", "changes-only"];
 const openGroups = new Set();
 const isStatic = document.querySelector('meta[name="plan-viewer-static"]') !== null;
 const mobileLayout = matchMedia("(max-width: 700px), (max-width: 960px) and (pointer: coarse)");
+const comparisonViews = new Map();
+const readingStyles = new Map();
+const readingBlendDistance = 48;
 let plans = [];
 let selectedId = null;
 let plan = null;
-let difference = null;
 let view = "read";
 let sidebarClosed = false;
 let mobileListClosed = false;
 let pendingCount = 0;
 let planRequest;
-let comparisonRequest;
+let readingScripts = [];
+let readingSteps = [];
+let readingFrame = 0;
+let readingTitle;
+const readingHeightObserver = new ResizeObserver(() => {
+  measureReadingHeights();
+  queueReadingContext();
+});
 
 function node(tag, content, className) {
   const element = document.createElement(tag);
@@ -32,10 +41,7 @@ async function request(route, params, signal) {
     if (route === "/api/plans") return archive.plans;
     const entry = archive.byId[params.id];
     if (!entry) throw new Error("計画書が見つかりません。");
-    if (route === "/api/plan") return { ...entry, ...archive.details[params.id] };
-    const comparison = archive.comparisons[params.id]?.[params.code];
-    if (!comparison) throw new Error("比較するコードが見つかりません。");
-    return comparison;
+    return { ...entry, ...archive.details[params.id], comparisons: archive.comparisons[params.id] ?? [] };
   }
   const response = await fetch(`${route}?${new URLSearchParams(params)}`, { signal });
   const payload = await response.json();
@@ -100,6 +106,7 @@ function renderSidebar() {
   el("close-sidebar").setAttribute("aria-expanded", String(!closed));
   el("sidebar").inert = closed;
   el("main").inert = isMobile && !closed;
+  queueReadingContext();
 }
 
 function showMobilePlan() {
@@ -107,6 +114,120 @@ function showMobilePlan() {
   renderSidebar();
   window.scrollTo(0, 0);
   el("main").focus({ preventScroll: true });
+}
+
+function readingOrigin({ section, anchor, inset }) {
+  return anchor ? anchor.getBoundingClientRect().bottom + inset : section.getBoundingClientRect().top + inset;
+}
+
+function readingStyle(entry, top) {
+  const { heading, section, body } = entry;
+  const bounds = heading.getBoundingClientRect();
+  const origin = readingOrigin(entry);
+  if (!bounds.height || section.matches("details:not([open])")) return null;
+  const inScope = section.getBoundingClientRect().bottom > top;
+  const progress = inScope ? Math.max(0, Math.min(1, 1 - (origin - top) / readingBlendDistance)) : 0;
+  let clip = 0;
+  if (body && origin <= top) {
+    const bodyBounds = body.getBoundingClientRect();
+    clip = Math.min(bodyBounds.height, Math.max(0, Math.max(top, bounds.bottom) - bodyBounds.top));
+  }
+  if (!progress && !clip) return null;
+  return { progress, body, clip };
+}
+
+function collectReadingStyles(entries, top, styles) {
+  let first = 0;
+  let last = entries.length;
+  while (first < last) {
+    const middle = Math.floor((first + last) / 2);
+    const entry = entries[middle];
+    if (readingOrigin(entry) <= top + (entry.script?.height ?? 0)) first = middle + 1;
+    else last = middle;
+  }
+  for (const entry of entries.slice(Math.max(0, first - 1), first + 1)) {
+    const style = readingStyle(entry, top + (entry.script?.height ?? 0));
+    if (style) styles.set(entry.heading, style);
+  }
+}
+
+function updateReadingContext() {
+  readingFrame = 0;
+  const styles = new Map();
+  const topbarInset = !mobileLayout.matches && !sidebarClosed
+    ? Math.max(0, document.querySelector(".topbar").getBoundingClientRect().bottom)
+    : null;
+  const title = readingTitle && readingStyle(readingTitle, 0);
+  if (title) {
+    styles.set(readingTitle.heading, title);
+    collectReadingStyles(readingScripts, readingTitle.height, styles);
+    collectReadingStyles(readingSteps, readingTitle.height, styles);
+  }
+
+  if (topbarInset !== null) {
+    const sidebarStyle = el("sidebar").style;
+    const inset = `${topbarInset}px`;
+    if (sidebarStyle.getPropertyValue("--sidebar-topbar-inset") !== inset) {
+      sidebarStyle.setProperty("--sidebar-topbar-inset", inset);
+    }
+  }
+  for (const [heading, previous] of readingStyles) {
+    if (styles.has(heading)) continue;
+    heading.style.removeProperty("--reading-scale");
+    heading.style.removeProperty("--reading-tone");
+    previous.body?.style.removeProperty("--reading-body-clip");
+    readingStyles.delete(heading);
+  }
+  for (const [heading, style] of styles) {
+    const previous = readingStyles.get(heading);
+    if (previous?.progress !== style.progress) {
+      heading.style.setProperty("--reading-scale", 1 - 0.2 * style.progress);
+      heading.style.setProperty("--reading-tone", `${100 * style.progress}%`);
+    }
+    if (style.body && previous?.clip !== style.clip) {
+      if (style.clip) style.body.style.setProperty("--reading-body-clip", `inset(${style.clip}px 0 0)`);
+      else style.body.style.removeProperty("--reading-body-clip");
+    }
+    readingStyles.set(heading, style);
+  }
+}
+
+function queueReadingContext() {
+  if (!readingFrame) readingFrame = requestAnimationFrame(updateReadingContext);
+}
+
+function measureReadingHeights() {
+  for (const entry of [readingTitle, ...readingScripts]) {
+    if (!entry) continue;
+    const height = entry.heading.getBoundingClientRect().height;
+    if (height === entry.height) continue;
+    entry.height = height;
+    entry.section.style.setProperty(entry === readingTitle ? "--reading-title-height" : "--reading-script-height", `${height}px`);
+  }
+}
+
+function indexReadingContext() {
+  const panel = el(view === "read" ? "body" : "changes-body");
+  const scriptSelector = ".source-section, .reading-script-section";
+  const title = el("reading-title");
+  readingTitle = {
+    heading: title, section: el("selected"), anchor: el("path"),
+    inset: parseFloat(getComputedStyle(title).marginTop),
+  };
+  readingScripts = Array.from(panel.querySelectorAll(scriptSelector), section => {
+    const heading = section.querySelector(".reading-script-heading");
+    return { section, heading, inset: parseFloat(getComputedStyle(heading).marginTop) };
+  });
+  const scripts = new Map(readingScripts.map(entry => [entry.section, entry]));
+  readingSteps = Array.from(panel.querySelectorAll(".plan-step"), section => ({
+    section, heading: section.querySelector("summary"), body: section.querySelector(".plan-step-body"), inset: section.clientTop,
+    script: scripts.get(section.closest(scriptSelector)),
+  }));
+  readingHeightObserver.disconnect();
+  readingHeightObserver.observe(title);
+  for (const { heading } of readingScripts) readingHeightObserver.observe(heading);
+  measureReadingHeights();
+  queueReadingContext();
 }
 
 function markSelection() {
@@ -156,9 +277,38 @@ function renderOverview({ assignee, changes } = {}) {
   }
 }
 
-function renderMarkdown(body) {
+function createStep(title) {
+  const step = node("details", null, "plan-step");
+  step.open = true;
+  const summary = node("summary");
+  const label = node("span", null, "plan-step-label");
+  appendInline(label, title);
+  summary.append(label);
+  const body = node("div", null, "plan-step-body");
+  step.append(summary, body);
+  return { step, body };
+}
+
+function registerComparison(target, comparison, tab) {
+  if (!comparisonViews.has(comparison)) comparisonViews.set(comparison, { slots: {} });
+  const entry = comparisonViews.get(comparison);
+  const slot = document.createComment("code comparison");
+  entry.slots[tab] = slot;
+  target.append(slot);
+}
+
+function renderMarkdown(body, comparisons) {
   const content = document.createDocumentFragment();
   let fence = null;
+  let isDiffBlock = false;
+  let target = content;
+  let activeDepth = 0;
+  let activeLabel = null;
+  const byLabel = new Map();
+  for (const comparison of comparisons) {
+    if (!byLabel.has(comparison.label)) byLabel.set(comparison.label, []);
+    byLabel.get(comparison.label).push(comparison);
+  }
   let code = [];
   let paragraph = [];
   const lists = [];
@@ -168,14 +318,19 @@ function renderMarkdown(body) {
     if (paragraph.length) {
       const text = node("p");
       appendInline(text, paragraph.join("\n"));
-      content.append(text);
+      target.append(text);
       paragraph = [];
     }
   };
   const flushCode = () => {
-    const block = node("pre", null, "code-block");
-    block.append(node("code", code.join("\n")));
-    content.append(block);
+    const comparison = isDiffBlock && byLabel.get(activeLabel)?.shift();
+    if (isDiffBlock && comparison) {
+      registerComparison(target, comparison, "changes-only");
+    } else {
+      const block = node("pre", null, "code-block");
+      block.append(node("code", code.join("\n")));
+      target.append(block);
+    }
     code = [];
   };
   const lines = body.split(/\r?\n/);
@@ -188,6 +343,8 @@ function renderMarkdown(body) {
       } else code.push(line);
       continue;
     }
+    if (/^\s*<!--\s*full-code-source:/.test(line)) continue;
+    if (/^\s*<!--\s*compare:\s*[a-zA-Z0-9_-]+\s+(?:before|after)\s*-->\s*$/.test(line)) continue;
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.+)$/.exec(line);
     const quote = /^>\s?(.*)$/.exec(line);
@@ -195,15 +352,40 @@ function renderMarkdown(body) {
     if (!cells) table = null;
     if (!listItem && line.trim()) lists.length = 0;
     if (marker || heading || listItem || quote || cells || !line.trim()) flushParagraph();
-    if (marker) fence = marker[1];
+    if (marker) {
+      fence = marker[1];
+      isDiffBlock = ["diff", "diff plan"].includes(marker[2].trim());
+    }
     else if (heading) {
       if (heading[1].length === 1 && !skippedTitle) {
         skippedTitle = true;
         continue;
       }
+      const level = heading[1].length;
+      if (level <= activeDepth) {
+        target = content;
+        activeDepth = 0;
+        activeLabel = null;
+      }
+      if (heading[2].startsWith("・")) {
+        const { step, body } = createStep(heading[2]);
+        content.append(step);
+        target = body;
+        activeDepth = level;
+        activeLabel = heading[2].trim();
+        continue;
+      }
       const section = node(`h${Math.max(3, Math.min(6, heading[1].length + 1))}`);
-      appendInline(section, heading[2]);
-      content.append(section);
+      section.dataset.outlineLevel = String(level);
+      if (/^(?:□\s*|`?[^\s`]+\.(?:cs|gd|py|js|ts|shader)`?$)/.test(heading[2].trim())) {
+        section.classList.add("reading-script-heading");
+        const label = node("span", null, "reading-script-text");
+        appendInline(label, heading[2]);
+        section.append(label);
+      } else {
+        appendInline(section, heading[2]);
+      }
+      target.append(section);
     } else if (listItem) {
       const indent = listItem[1].replace(/\t/g, "    ").length;
       const tag = /^\d/.test(listItem[2]) ? "ol" : "ul";
@@ -211,7 +393,7 @@ function renderMarkdown(body) {
       if (lists.at(-1)?.indent === indent && lists.at(-1).element.tagName.toLowerCase() !== tag) lists.pop();
       if (!lists.length || lists.at(-1).indent < indent) {
         const element = node(tag);
-        const container = lists.at(-1)?.element.lastElementChild || content;
+        const container = lists.at(-1)?.element.lastElementChild || target;
         container.append(element);
         lists.push({ indent, element });
       }
@@ -230,12 +412,12 @@ function renderMarkdown(body) {
     } else if (quote) {
       const block = node("blockquote");
       appendInline(block, quote[1]);
-      content.append(block);
+      target.append(block);
     } else if (cells && (table || /^\s*\|(?:\s*:?-+:?\s*\|)+/.test(lines[index + 1] || ""))) {
       const header = !table;
       if (header) {
         table = node("table");
-        content.append(table);
+        target.append(table);
       } else if (/^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(line)) continue;
       const row = table.insertRow();
       for (const cell of line.trim().slice(1, -1).split("|")) {
@@ -247,42 +429,19 @@ function renderMarkdown(body) {
   }
   flushParagraph();
   if (fence) flushCode();
-  el("body").replaceChildren(content);
-}
-
-function options(select, items) {
-  select.replaceChildren(...items.map(([value, label]) => new Option(label, value)));
-}
-
-function versionsForSelect() {
-  return plan.versions.map(version => [
-    version.id, `${version.date} · ${version.subject} · ${version.id.slice(0, 7)}`,
-  ]);
-}
-
-function updateOlderVersions(preferred) {
-  const versions = versionsForSelect();
-  const newerIndex = versions.findIndex(([id]) => id === el("after").value);
-  const eligible = versions.slice(newerIndex + 1);
-  options(el("before"), eligible);
-  if (eligible.some(([id]) => id === preferred)) el("before").value = preferred;
-}
-
-function configureComparison() {
-  const historyOption = plan.versions.length && (!plan.matchesLatest || plan.versions.length > 1);
-  const kinds = plan.embedded.map((label, index) => [`code:${index}`, `コード · ${label}`]);
-  if (historyOption) kinds.unshift(["history", "計画書の履歴"]);
-  options(el("kind"), kinds);
-  for (const id of tabIds.slice(1)) {
-    el(id).disabled = !kinds.length;
-    el(id).title = kinds.length ? "" : "比較できる版がありません";
+  let scriptSection;
+  let scriptLevel = 0;
+  for (const block of Array.from(content.children)) {
+    const level = Number(block.dataset.outlineLevel);
+    if (level && level <= scriptLevel) scriptSection = null;
+    if (block.classList.contains("reading-script-heading")) {
+      scriptSection = node("section", null, "reading-script-section");
+      scriptLevel = level;
+      content.insertBefore(scriptSection, block);
+    }
+    scriptSection?.append(block);
   }
-  el("kind-field").hidden = kinds.length < 2;
-  const versions = versionsForSelect();
-  options(el("after"), [["working", "現在のファイル"], ...versions.slice(0, -1)]);
-  updateOlderVersions(plan.matchesLatest ? versions[1]?.[0] : versions[0]?.[0]);
-  el("version-settings").open = false;
-  if (!kinds.length) view = "read";
+  el("changes-body").replaceChildren(content);
 }
 
 function renderView() {
@@ -292,18 +451,22 @@ function renderView() {
   }
   el("body").hidden = view !== "read";
   el("comparison").hidden = view === "read";
-  if (view !== "read") el("comparison").setAttribute("aria-labelledby", view);
+  for (const [comparison, entry] of comparisonViews) {
+    const slot = entry.slots[view];
+    if (!slot) continue;
+    entry.board ??= renderBeforeAfter(comparison);
+    if (slot.nextSibling !== entry.board) slot.after(entry.board);
+  }
+  indexReadingContext();
 }
 
 async function selectPlan(id) {
   planRequest?.abort();
-  comparisonRequest?.abort();
-  comparisonRequest = null;
   selectedId = id;
   plan = null;
-  difference = null;
   markSelection();
   el("selected").hidden = true;
+  queueReadingContext();
   el("message").hidden = false;
   el("message").textContent = id ? "計画書を読み込み中…" : "計画書を選択してください。";
   if (!id) return;
@@ -317,13 +480,15 @@ async function selectPlan(id) {
     el("path").textContent = plan.id;
     el("status").textContent = statuses[plan.status];
     el("status").dataset.status = plan.status;
+    el("approval-text").textContent = `${plan.id.split("/").at(-1)} の内容を承認します。`;
+    el("copy-status").textContent = "";
     renderOverview(plan.overview);
-    renderMarkdown(plan.body);
-    configureComparison();
-    renderView();
+    comparisonViews.clear();
+    renderMarkdown(plan.body, plan.comparisons);
+    renderCode(plan.comparisons);
     el("message").hidden = true;
     el("selected").hidden = false;
-    if (view !== "read") loadComparison();
+    renderView();
   } catch (error) {
     if (!controller.signal.aborted) el("message").textContent = error.message;
   }
@@ -349,76 +514,61 @@ function diffCell(line, kind, previous, next) {
   return cell;
 }
 
-function renderDifference() {
-  const rows = document.createDocumentFragment();
-  const sections = document.createDocumentFragment();
-  el("additions").textContent = `+${difference.additions} 行`;
-  el("removals").textContent = `−${difference.removals} 行`;
-  for (const [label, index] of difference.sections) {
-    const button = node("button", label);
-    button.type = "button";
-    button.addEventListener("click", () => {
-      const row = el(`diff-line-${index}`);
-      row?.focus({ preventScroll: true });
-      row?.scrollIntoView({ block: "nearest" });
-    });
-    sections.append(button);
+function renderBeforeAfter(comparison) {
+  const board = node("div", null, "diff-board");
+  const labels = node("div", null, "version-bar");
+  const hasBefore = comparison.rows.some(([, before]) => before !== null);
+  const hasAfter = comparison.rows.some(([, , after]) => after !== null);
+  board.classList.toggle("single-side", !hasBefore || !hasAfter);
+  for (const title of [hasBefore && "変更前", hasBefore && hasAfter && "変更後"].filter(Boolean)) {
+    const container = node("div");
+    container.append(node("strong", title));
+    labels.append(container);
   }
-  if (!difference.sections.length) sections.append(node("span", "変更なし", "notice"));
-  for (const [index, [operation, old, current]] of difference.rows.entries()) {
+  if (labels.childElementCount) board.append(labels);
+  for (const [index, [operation, old, current]] of comparison.rows.entries()) {
     const changed = operation !== "equal";
-    if (view === "changes-only" && !changed) continue;
-    const previous = difference.rows[index - 1];
-    const next = difference.rows[index + 1];
+    const previous = comparison.rows[index - 1];
+    const next = comparison.rows[index + 1];
     const prevChanged = previous && previous[0] !== "equal" ? previous : [];
     const nextChanged = next && next[0] !== "equal" ? next : [];
     const row = node("div", null, changed ? "diff-row changed" : "diff-row");
-    if (view === "changes-only" && previous?.[0] === "equal" && rows.childElementCount) {
-      row.classList.add("after-omitted-lines");
-    }
-    row.id = `diff-line-${index}`;
-    row.tabIndex = -1;
-    row.append(
-      diffCell(old, changed ? "removed" : "context", prevChanged[1], nextChanged[1]),
-      diffCell(current, changed ? "added" : "context", prevChanged[2], nextChanged[2]),
-    );
-    rows.append(row);
+    if (hasBefore) row.append(diffCell(old, changed ? "removed" : "context", prevChanged[1], nextChanged[1]));
+    if (hasAfter) row.append(diffCell(current, changed ? "added" : "context", prevChanged[2], nextChanged[2]));
+    board.append(row);
   }
-  el("sections").replaceChildren(sections);
-  el("rows").replaceChildren(rows);
-  el("diff-board").scrollTop = 0;
+  return board;
 }
 
-async function loadComparison() {
-  comparisonRequest?.abort();
-  const controller = new AbortController();
-  comparisonRequest = controller;
-  difference = null;
-  el("diff").hidden = true;
-  el("compare-message").hidden = false;
-  el("compare-message").textContent = "差分を読み込み中…";
-  const kind = el("kind").value;
-  const isHistory = kind === "history";
-  el("version-settings").hidden = !isHistory;
-  el("old-label").textContent = isHistory ? "旧版" : "変更前";
-  el("new-label").textContent = isHistory ? "新版" : "変更後";
-  el("old-version").textContent = isHistory ? el("before").selectedOptions[0].textContent : "";
-  el("new-version").textContent = isHistory ? el("after").selectedOptions[0].textContent : "";
-  const params = isHistory
-    ? { id: plan.id, before: el("before").value, after: el("after").value }
-    : { id: plan.id, code: kind.slice("code:".length) };
-  try {
-    const loaded = await request("/api/compare", params, controller.signal);
-    if (controller.signal.aborted) return;
-    difference = loaded;
-    renderDifference();
-    el("compare-message").hidden = true;
-    el("diff").hidden = false;
-  } catch (error) {
-    if (!controller.signal.aborted) el("compare-message").textContent = error.message;
-  } finally {
-    if (comparisonRequest === controller) comparisonRequest = null;
+function renderCode(comparisons) {
+  const content = document.createDocumentFragment();
+  const scripts = new Map();
+  for (const comparison of comparisons) {
+    const name = comparison.script || "スクリプト名の記載なし";
+    if (!scripts.has(name)) scripts.set(name, []);
+    scripts.get(name).push(comparison);
   }
+  for (const [name, operations] of scripts) {
+    const section = node("section", null, "source-section");
+    const header = node("div", null, "script-heading reading-script-heading");
+    header.append(node("h3", "□ " + name));
+    const counts = node("div", null, "stats");
+    counts.setAttribute("aria-label", "このスクリプトの追加・削除行数");
+    const added = operations.reduce((sum, diff) => sum + diff.additions, 0);
+    const removed = operations.reduce((sum, diff) => sum + diff.removals, 0);
+    counts.append(node("span", "+" + added + " 行", "code-added"), node("span", "−" + removed + " 行", "code-removed"));
+    header.append(counts);
+    section.append(header);
+    for (const operation of operations) {
+      const title = operation.label.startsWith("・") ? operation.label : "・" + operation.label;
+      const { step, body } = createStep(title);
+      registerComparison(body, operation, "read");
+      section.append(step);
+    }
+    content.append(section);
+  }
+  if (!content.childElementCount) content.append(node("p", "コードの比較がない計画書です。", "notice"));
+  el("body").replaceChildren(content);
 }
 
 async function start() {
@@ -451,6 +601,16 @@ el("plans").addEventListener("click", event => {
   if (button.dataset.id !== selectedId || !plan) selectPlan(button.dataset.id);
 });
 el("search").addEventListener("input", renderList);
+el("copy-approval").addEventListener("click", async () => {
+  const current = plan;
+  const text = el("approval-text").textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (plan === current) el("copy-status").textContent = "（コピーしました！）";
+  } catch {
+    if (plan === current) el("copy-status").textContent = "（コピーできませんでした。文を選択してコピーしてください）";
+  }
+});
 el("close-sidebar").addEventListener("click", () => {
   if (mobileLayout.matches) {
     showMobilePlan();
@@ -474,6 +634,10 @@ el("open-sidebar").addEventListener("click", () => {
   el("close-sidebar").focus({ preventScroll: true });
 });
 mobileLayout.addEventListener("change", renderSidebar);
+window.addEventListener("scroll", queueReadingContext, { passive: true });
+window.addEventListener("resize", queueReadingContext);
+el("selected").addEventListener("toggle", queueReadingContext, true);
+el("selected").addEventListener("transitionend", queueReadingContext);
 el("pending").addEventListener("click", () => {
   openGroups.add("pending");
   el("search").value = "";
@@ -487,9 +651,6 @@ for (const id of tabIds) {
     if (view === id) return;
     view = id;
     renderView();
-    if (view === "read") return;
-    if (difference) renderDifference();
-    else if (!comparisonRequest) loadComparison();
   });
 }
 el("view-tabs").addEventListener("keydown", event => {
@@ -506,11 +667,6 @@ el("view-tabs").addEventListener("keydown", event => {
   event.preventDefault();
   tabs[next].focus();
   tabs[next].click();
-});
-for (const id of ["kind", "before"]) el(id).addEventListener("change", loadComparison);
-el("after").addEventListener("change", () => {
-  updateOlderVersions(el("before").value);
-  loadComparison();
 });
 renderSidebar();
 start();

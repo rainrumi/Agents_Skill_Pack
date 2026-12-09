@@ -27,3 +27,13 @@ node AGENTS/implementation-plan-viewer/build_plan_index.mjs --set-status docs/pl
 - Markdownには計画書の内容を書きます。承認状態はExcelの「承認状態」列で管理し、承認の根拠と対象範囲は対象チケットへ記録します。
 - ビューアは `docs/plans/` にあるMarkdownと、Excelに登録済みで実在する `docs/` 内の計画書を表示します。承認状態はExcelの保存先で照合します。未同期の計画書は「不明」になり、Excelを更新してページを再読み込みすると反映されます。
 - Excelが未導入のプロジェクトでは、従来の計画書検出とMarkdownの承認状態欄を使います。
+
+## 静的サイトとして書き出す
+
+Excelを同期してから、リポジトリのルートで次を実行します。
+
+```shell
+python -B AGENTS/implementation-plan-viewer/export_static.py 出力先/planner.zip
+```
+
+ZIPをすべて展開すると、ローカルサーバーを起動せずに `index.html` を直接開けます。Cloudflare Workersでは同じ展開先をStatic Assetsのディレクトリに指定します。Cloudflare PagesのDirect UploadではZIPを直接アップロードできます。静的サイトには書き出した時点の計画書・承認状態・計画書内の比較を含めます。更新時は再書き出しと再アップロードが必要です。公開対象にコードや内部資料を含む場合は、デプロイ先とデプロイ固有のURLを認証で保護してください。

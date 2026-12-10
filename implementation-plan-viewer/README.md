@@ -6,6 +6,8 @@
 python AGENTS/implementation-plan-viewer/server.py
 ```
 
+「コード全文」タブには、計画書の「■ 実装予定のコード」節にある全文差分を表示します。ファイル名と追加・削除行数が並ぶ見出しを操作すると、そのファイルの全文を開閉できます。
+
 ## Excel一覧を使うプロジェクト
 
 新しい計画書は `docs/plans/` にMarkdownで保存します。次のコマンドで `docs/plans/plan-index.xlsx` を作成・同期します。更新前にExcelで開いているブックを保存して閉じます。

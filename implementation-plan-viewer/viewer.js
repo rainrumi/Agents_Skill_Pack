@@ -403,7 +403,7 @@ function indexReadingContext() {
     };
   });
   const scripts = new Map(readingScripts.map(entry => [entry.section, entry]));
-  readingSteps = Array.from(panel.querySelectorAll(".plan-step"), section => ({
+  readingSteps = Array.from(panel.querySelectorAll(".plan-step:not(.source-section)"), section => ({
     section, heading: section.querySelector("summary"), body: section.querySelector(".plan-step-body"), inset: section.clientTop,
     script: scripts.get(section.closest(scriptSelector)),
   }));
@@ -475,7 +475,7 @@ function createStep(title) {
   summary.append(label);
   const body = node("div", null, "plan-step-body");
   step.append(summary, body);
-  return { step, body };
+  return { step, summary, body };
 }
 
 function registerComparison(target, comparison, tab) {
@@ -639,7 +639,7 @@ function renderView() {
     el(id).tabIndex = id === view ? 0 : -1;
   }
   if (!renderedTabs.has(view)) {
-    if (view === "read") renderCode(plan.comparisons);
+    if (view === "read") renderCode(plan.body, plan.comparisons);
     else renderMarkdown(plan.body, plan.comparisons);
     renderedTabs.add(view);
   }
@@ -730,34 +730,66 @@ function renderBeforeAfter(comparison) {
   return board;
 }
 
-function renderCode(comparisons) {
-  const content = document.createDocumentFragment();
-  const scripts = new Map();
-  for (const comparison of comparisons) {
-    const name = comparison.script || "スクリプト名の記載なし";
-    if (!scripts.has(name)) scripts.set(name, []);
-    scripts.get(name).push(comparison);
-  }
-  for (const [name, operations] of scripts) {
-    const section = node("section", null, "source-section");
-    const header = node("div", null, "script-heading reading-script-heading");
-    header.append(node("h3", "□ " + name));
-    const counts = node("div", null, "stats");
-    counts.setAttribute("aria-label", "このスクリプトの追加・削除行数");
-    const added = operations.reduce((sum, diff) => sum + diff.additions, 0);
-    const removed = operations.reduce((sum, diff) => sum + diff.removals, 0);
-    counts.append(node("span", "+" + added + " 行", "code-added"), node("span", "−" + removed + " 行", "code-removed"));
-    header.append(counts);
-    section.append(header);
-    for (const operation of operations) {
-      const title = operation.label.startsWith("・") ? operation.label : "・" + operation.label;
-      const { step, body } = createStep(title);
-      registerComparison(body, operation, "read");
-      section.append(step);
+function fullCodeComparisons(body, comparisons) {
+  const files = [];
+  let comparisonIndex = 0;
+  let fullCodeLevel = 0;
+  let heading = "本文";
+  let script = null;
+  let fence = null;
+  // 書き出し済みの比較も、diff フェンスの出現順に対応する。
+  for (const line of body.split(/\r?\n/)) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1][0] === fence.delimiter[0] && marker[1].length >= fence.delimiter.length && !marker[2].trim()) {
+        if (fence.hasRows && fence.valid) {
+          const comparison = comparisons[comparisonIndex++];
+          if (script && comparison?.label === heading) {
+            files.push({ script, comparison });
+            script = null;
+          }
+        }
+        fence = null;
+      } else if (fence.prefix) {
+        fence.hasRows = true;
+        fence.valid &&= line.startsWith(" ") || line.startsWith(fence.prefix) || line.startsWith(fence.removalPrefix);
+      }
+      continue;
     }
-    content.append(section);
+
+    const section = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (section) {
+      const level = section[1].length;
+      heading = section[2].trim();
+      if (level <= fullCodeLevel) fullCodeLevel = 0;
+      if (/^(?:■\s*)?実装予定のコード$/.test(heading)) fullCodeLevel = level;
+      script = fullCodeLevel && level === fullCodeLevel + 1
+        ? /^□\s*(.+)$/.exec(heading)?.[1].replace(/^`(.+)`$/, "$1") : null;
+    }
+    if (marker) {
+      const language = marker[2].trim();
+      const prefix = language === "diff plan" ? "++" : language === "diff" ? "+" : "";
+      fence = { delimiter: marker[1], prefix, removalPrefix: "-".repeat(prefix.length), hasRows: false, valid: true };
+    }
   }
-  if (!content.childElementCount) content.append(node("p", "コードの比較がない計画書です。", "notice"));
+  return files;
+}
+
+function renderCode(body, comparisons) {
+  const content = document.createDocumentFragment();
+  for (const { script, comparison } of fullCodeComparisons(body, comparisons)) {
+    const { step, summary, body: code } = createStep("□ " + script);
+    step.classList.add("source-section");
+    summary.classList.add("script-heading", "reading-script-heading");
+    const counts = node("span", null, "stats");
+    counts.setAttribute("aria-label", "このスクリプトの追加・削除行数");
+    counts.append(node("span", "+" + comparison.additions + " 行", "code-added"),
+      node("span", "−" + comparison.removals + " 行", "code-removed"));
+    summary.append(counts);
+    registerComparison(code, comparison, "read");
+    content.append(step);
+  }
+  if (!content.childElementCount) content.append(node("p", "実装予定のコード全文が記載されていません。", "notice"));
   el("body").replaceChildren(content);
 }
 

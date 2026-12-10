@@ -356,7 +356,6 @@ function updateReadingContext() {
   }
   for (const [heading, previous] of readingStyles) {
     if (nextReadingStyles.has(heading)) continue;
-    heading.style.removeProperty("--reading-scale");
     heading.style.removeProperty("--reading-tone");
     previous.body?.style.removeProperty("--reading-body-clip");
     readingStyles.delete(heading);
@@ -364,7 +363,6 @@ function updateReadingContext() {
   for (const [heading, style] of nextReadingStyles) {
     const previous = readingStyles.get(heading);
     if (previous?.progress !== style.progress) {
-      heading.style.setProperty("--reading-scale", 1 - 0.2 * style.progress);
       heading.style.setProperty("--reading-tone", `${100 * style.progress}%`);
     }
     if (style.body && previous?.clip !== style.clip) {
@@ -406,11 +404,12 @@ function indexReadingContext() {
   readingSteps = Array.from(panel.querySelectorAll(".plan-step:not(.source-section)"), section => ({
     section, heading: section.querySelector("summary"), body: section.querySelector(".plan-step-body"), inset: section.clientTop,
     script: scripts.get(section.closest(scriptSelector)),
+    heightProperty: "--reading-step-height",
   }));
   readingHeightObserver.disconnect();
   readingHeadings.clear();
   const changed = [];
-  for (const entry of [readingTitle, ...readingScripts]) {
+  for (const entry of [readingTitle, ...readingScripts, ...readingSteps]) {
     readingHeadings.set(entry.heading, entry);
     changed.push([entry, entry.heading.getBoundingClientRect().height]);
     readingHeightObserver.observe(entry.heading, { box: "border-box" });
@@ -455,6 +454,9 @@ function renderOverview({ assignee, changes } = {}) {
     content.textContent = "記載なし";
   } else if (changes.length === 1) {
     appendInline(content, changes[0]);
+    if (Array.from(content.textContent.trim()).length < 20) {
+      for (const emphasis of content.querySelectorAll("strong")) emphasis.replaceWith(emphasis.textContent);
+    }
   } else {
     const list = node("ul");
     for (const description of changes) {
@@ -501,7 +503,10 @@ function renderMarkdown(body, comparisons) {
   let paragraph = [];
   const lists = [];
   let skippedTitle = false;
+  let inPlanHeader = true;
+  let comparisonDepth = 0;
   let table = null;
+  const headerField = /^(?:[-*+][ \t]+)?(?:\*\*)?(?:担当ID|担当(?:者)?|実装担当(?:者)?|変更基準ID|変更内容|変更概要)(?:\*\*)?[ \t]*[:：](?:\*\*)?[ \t]*\S/;
   const flushParagraph = () => {
     if (paragraph.length) {
       const text = node("p");
@@ -533,6 +538,7 @@ function renderMarkdown(body, comparisons) {
     }
     if (/^\s*<!--\s*full-code-source:/.test(line)) continue;
     if (/^\s*<!--\s*compare:\s*[a-zA-Z0-9_-]+\s+(?:before|after)\s*-->\s*$/.test(line)) continue;
+    if (inPlanHeader && headerField.test(line)) continue;
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.+)$/.exec(line);
     const quote = /^>\s?(.*)$/.exec(line);
@@ -549,7 +555,10 @@ function renderMarkdown(body, comparisons) {
         skippedTitle = true;
         continue;
       }
+      inPlanHeader = false;
       const level = heading[1].length;
+      if (level <= comparisonDepth) comparisonDepth = 0;
+      if (/^(?:■\s*)?処理ごとのコード差分$/.test(heading[2].trim())) comparisonDepth = level;
       if (level <= activeDepth) {
         target = content;
         activeDepth = 0;
@@ -568,7 +577,8 @@ function renderMarkdown(body, comparisons) {
       if (/^(?:□\s*|`?[^\s`]+\.(?:cs|gd|py|js|ts|shader)`?$)/.test(heading[2].trim())) {
         section.classList.add("reading-script-heading");
         const label = node("span", null, "reading-script-text");
-        appendInline(label, heading[2]);
+        if (comparisonDepth) label.classList.add("comparison-script-name");
+        appendInline(label, heading[2].replace(/`([^`]+)`/g, "$1"));
         section.append(label);
       } else {
         appendInline(section, heading[2]);
@@ -716,7 +726,14 @@ function renderBeforeAfter(comparison) {
     labels.append(container);
   }
   if (labels.childElementCount) board.append(labels);
+  const rowsPerGroup = 48;
+  let rows = board;
   for (const [index, [operation, old, current]] of comparison.rows.entries()) {
+    if (comparison.rows.length > rowsPerGroup && index % rowsPerGroup === 0) {
+      rows = node("div", null, "diff-row-group");
+      rows.style.setProperty("--diff-group-rows", Math.min(rowsPerGroup, comparison.rows.length - index));
+      board.append(rows);
+    }
     const changed = operation !== "equal";
     const previous = comparison.rows[index - 1];
     const next = comparison.rows[index + 1];
@@ -725,7 +742,7 @@ function renderBeforeAfter(comparison) {
     const row = node("div", null, changed ? "diff-row changed" : "diff-row");
     if (hasBefore) row.append(diffCell(old, changed ? "removed" : "context", prevChanged[1], nextChanged[1]));
     if (hasAfter) row.append(diffCell(current, changed ? "added" : "context", prevChanged[2], nextChanged[2]));
-    board.append(row);
+    rows.append(row);
   }
   return board;
 }
@@ -775,12 +792,28 @@ function fullCodeComparisons(body, comparisons) {
   return files;
 }
 
+function keepPinnedScriptInView(step, summary) {
+  if (!step.open) return;
+  const pinnedTop = summary.getBoundingClientRect().top;
+  if (pinnedTop <= step.getBoundingClientRect().top + step.clientTop + 1) return;
+
+  const deadline = performance.now() + 250;
+  const revealHeading = now => {
+    if (step.open || !step.isConnected) return;
+    const distance = summary.getBoundingClientRect().top - pinnedTop;
+    if (distance < -1) window.scrollBy({ top: distance, behavior: "instant" });
+    else if (now < deadline) requestAnimationFrame(revealHeading);
+  };
+  requestAnimationFrame(revealHeading);
+}
+
 function renderCode(body, comparisons) {
   const content = document.createDocumentFragment();
   for (const { script, comparison } of fullCodeComparisons(body, comparisons)) {
     const { step, summary, body: code } = createStep("□ " + script);
     step.classList.add("source-section");
     summary.classList.add("script-heading", "reading-script-heading");
+    summary.addEventListener("click", () => keepPinnedScriptInView(step, summary));
     const counts = node("span", null, "stats");
     counts.setAttribute("aria-label", "このスクリプトの追加・削除行数");
     counts.append(node("span", "+" + comparison.additions + " 行", "code-added"),
@@ -857,6 +890,20 @@ el("open-sidebar").addEventListener("click", () => {
   renderSidebar();
   el("close-sidebar").focus({ preventScroll: true });
 });
+const backToTop = el("back-to-top");
+if (backToTop && topbar) {
+  const topbarObserver = new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting && document.activeElement === backToTop) {
+      topbar.focus({ preventScroll: true });
+    }
+    backToTop.hidden = entry.isIntersecting;
+  });
+  topbarObserver.observe(topbar);
+  backToTop.addEventListener("click", () => {
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "instant" : "smooth" });
+  });
+}
 mobileLayout.addEventListener("change", renderSidebar);
 window.addEventListener("scroll", queueReadingContext, { passive: true });
 window.addEventListener("resize", queueReadingContext);

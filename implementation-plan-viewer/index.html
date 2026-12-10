@@ -9,7 +9,7 @@
   <script defer src="/viewer.js"></script>
 </head>
 <body>
-  <header class="topbar">
+  <header class="topbar" tabindex="-1">
     <div class="brand">
       <svg class="brand-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h2Zm8 0v5h4M9 12h7m-7 4h7"/></svg>
       <h1>実装計画書</h1>
@@ -60,6 +60,9 @@
   <button id="open-sidebar" class="sidebar-reopen" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="計画書一覧を開く" title="計画書一覧を開く" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 4v16m4-11 3 3-3 3"/></svg>
     <span id="sidebar-pending-count" class="badge" aria-hidden="true" hidden></span>
+  </button>
+  <button id="back-to-top" class="back-to-top" type="button" aria-label="ページの先頭へ戻る" title="ページの先頭へ戻る" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
   </button>
 </body>
 </html>

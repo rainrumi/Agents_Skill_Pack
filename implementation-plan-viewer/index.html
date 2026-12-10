@@ -14,9 +14,6 @@
       <svg class="brand-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h2Zm8 0v5h4M9 12h7m-7 4h7"/></svg>
       <h1>実装計画書</h1>
     </div>
-    <button id="pending" class="pending" type="button" hidden>
-      未承認<span id="pending-count" class="badge"></span>
-    </button>
   </header>
   <div id="workspace" class="workspace">
     <aside id="sidebar" class="sidebar" aria-label="計画書一覧">
@@ -44,11 +41,13 @@
           <div id="view-tabs" class="view-tabs" role="tablist" aria-label="計画書の表示">
             <button id="read" type="button" role="tab" aria-selected="true" aria-controls="body">コード全文</button>
             <button id="changes-only" type="button" role="tab" aria-selected="false" aria-controls="comparison" tabindex="-1">変更内容</button>
+            <button id="member-memo" type="button" role="tab" aria-selected="false" aria-controls="member-memo-body" tabindex="-1">その他</button>
           </div>
           <section id="body" class="paper" role="tabpanel" aria-labelledby="read" tabindex="0"></section>
           <section id="comparison" role="tabpanel" aria-labelledby="changes-only" hidden>
             <article id="changes-body" class="paper" tabindex="0"></article>
           </section>
+          <section id="member-memo-body" class="paper" role="tabpanel" aria-labelledby="member-memo" tabindex="0" hidden></section>
         </div>
         <button id="copy-approval" class="approval-copy" type="button" aria-label="承認文をコピー" aria-describedby="approval-text">
           <span><span id="approval-text"></span><span id="copy-status" role="status"></span></span>

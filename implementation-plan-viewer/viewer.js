@@ -2,7 +2,8 @@
 
 const el = id => document.getElementById(id);
 const statuses = { pending: "未承認", approved: "承認済み", unknown: "不明" };
-const tabIds = ["read", "changes-only"];
+const tabIds = ["read", "changes-only", "member-memo"].filter(id => el(id));
+const fullCodeHeading = /^(?:■\s*)?実装予定のコード$/;
 const openGroups = new Set();
 const isStatic = document.querySelector('meta[name="plan-viewer-static"]') !== null;
 const mobileLayout = matchMedia("(max-width: 700px), (max-width: 960px) and (pointer: coarse)");
@@ -14,7 +15,7 @@ const plansById = new Map();
 const listGroups = new Map();
 const searchIndex = new Map();
 const comparisonViews = new Map();
-const comparisonSlots = { read: [], "changes-only": [] };
+const comparisonSlots = { read: [], "changes-only": [], "member-memo": [] };
 const renderedTabs = new Set();
 const readingStyles = new Map();
 const nextReadingStyles = new Map();
@@ -262,12 +263,47 @@ function renderList(words, searching) {
   showSearchNotice("該当する計画書はありません。", searching && visible === 0);
 }
 
-function renderSidebar() {
+let sidebarSlide;
+
+function slideDesktopSidebar(workspace, closed) {
+  const main = el("main");
+  const start = main.getBoundingClientRect().left - workspace.getBoundingClientRect().left;
+  const style = getComputedStyle(workspace);
+  const duration = Number.parseFloat(style.getPropertyValue("--sidebar-motion"));
+  const easing = style.getPropertyValue("--ease").trim();
+  const end = closed ? 0 : Number.parseFloat(style.getPropertyValue("--sidebar-width"));
+  sidebarSlide?.cancel();
+  sidebarSlide = undefined;
+
+  const sliding = Boolean(duration && main.animate && Math.abs(end - start) > .5);
+  workspace.classList.toggle("sidebar-sliding", sliding);
+  workspace.classList.toggle("sidebar-closed", closed);
+  if (!sliding) return;
+
+  // Keep the reading pane at a fixed width while it moves with the sidebar.
+  const slide = main.animate({ translate: [`${start}px 0`, `${end}px 0`] }, { duration, easing, fill: "both" });
+  sidebarSlide = slide;
+  slide.onfinish = () => {
+    if (sidebarSlide !== slide) return;
+    workspace.classList.remove("sidebar-sliding");
+    slide.cancel();
+    sidebarSlide = undefined;
+    queueReadingContext();
+  };
+}
+
+function renderSidebar(animate = false) {
   const isMobile = mobileLayout.matches;
   const closed = isMobile ? mobileListClosed : sidebarClosed;
-  el("workspace").classList.toggle("sidebar-closed", closed);
+  const workspace = el("workspace");
+  if (isMobile && sidebarSlide) {
+    sidebarSlide.cancel();
+    sidebarSlide = undefined;
+    workspace.classList.remove("sidebar-sliding");
+  }
+  if (animate && !isMobile) slideDesktopSidebar(workspace, closed);
+  else workspace.classList.toggle("sidebar-closed", closed);
   el("open-sidebar").hidden = !closed;
-  el("pending").hidden = closed || pendingCount === 0;
   el("sidebar-pending-count").hidden = pendingCount === 0;
   el("open-sidebar").setAttribute(
     "aria-label",
@@ -385,7 +421,7 @@ function applyReadingHeights(changed) {
 }
 
 function indexReadingContext() {
-  const panel = el(view === "read" ? "body" : "changes-body");
+  const panel = el(view === "changes-only" ? "changes-body" : el(view).getAttribute("aria-controls"));
   const scriptSelector = ".source-section, .reading-script-section";
   const title = el("reading-title");
   readingTitle = {
@@ -489,6 +525,8 @@ function registerComparison(target, comparison, tab) {
 
 function renderMarkdown(body, comparisons) {
   const content = document.createDocumentFragment();
+  const memoPanel = el("member-memo-body");
+  const memo = document.createDocumentFragment();
   let fence = null;
   let isDiffBlock = false;
   let target = content;
@@ -505,6 +543,8 @@ function renderMarkdown(body, comparisons) {
   let skippedTitle = false;
   let inPlanHeader = true;
   let comparisonDepth = 0;
+  let hiddenDepth = 0;
+  let memoDepth = 0;
   let table = null;
   const headerField = /^(?:[-*+][ \t]+)?(?:\*\*)?(?:担当ID|担当(?:者)?|実装担当(?:者)?|変更基準ID|変更内容|変更概要)(?:\*\*)?[ \t]*[:：](?:\*\*)?[ \t]*\S/;
   const flushParagraph = () => {
@@ -518,7 +558,7 @@ function renderMarkdown(body, comparisons) {
   const flushCode = () => {
     const comparison = isDiffBlock && byLabel.get(activeLabel)?.shift();
     if (isDiffBlock && comparison) {
-      registerComparison(target, comparison, "changes-only");
+      registerComparison(target, comparison, memoDepth ? "member-memo" : "changes-only");
     } else {
       const block = node("pre", null, "code-block");
       block.append(node("code", code.join("\n")));
@@ -531,15 +571,33 @@ function renderMarkdown(body, comparisons) {
     const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
-        flushCode();
+        if (!hiddenDepth) flushCode();
         fence = null;
-      } else code.push(line);
+      } else if (!hiddenDepth) code.push(line);
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (hiddenDepth) {
+      if (marker) fence = marker[1];
+      if (!heading || heading[1].length > hiddenDepth) continue;
+      hiddenDepth = 0;
+    }
+    if (heading && fullCodeHeading.test(heading[2].trim())) {
+      flushParagraph();
+      hiddenDepth = heading[1].length;
+      if (hiddenDepth <= memoDepth) memoDepth = 0;
+      target = memoDepth ? memo : content;
+      activeDepth = 0;
+      activeLabel = null;
+      comparisonDepth = 0;
+      lists.length = 0;
+      table = null;
+      inPlanHeader = false;
       continue;
     }
     if (/^\s*<!--\s*full-code-source:/.test(line)) continue;
     if (/^\s*<!--\s*compare:\s*[a-zA-Z0-9_-]+\s+(?:before|after)\s*-->\s*$/.test(line)) continue;
     if (inPlanHeader && headerField.test(line)) continue;
-    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.+)$/.exec(line);
     const quote = /^>\s?(.*)$/.exec(line);
     const cells = line.trim().startsWith("|") && line.trim().endsWith("|");
@@ -557,16 +615,29 @@ function renderMarkdown(body, comparisons) {
       }
       inPlanHeader = false;
       const level = heading[1].length;
+      if (memoDepth && level <= memoDepth) {
+        memoDepth = 0;
+        target = content;
+      }
+      if (memoPanel && /^(?:■\s*)?実装メンバーのメモ$/.test(heading[2].trim())) {
+        memoDepth = level;
+        target = memo;
+        memo.append(node("h3", "実装メンバーのメモ"));
+        activeDepth = 0;
+        activeLabel = null;
+        comparisonDepth = 0;
+        continue;
+      }
       if (level <= comparisonDepth) comparisonDepth = 0;
       if (/^(?:■\s*)?処理ごとのコード差分$/.test(heading[2].trim())) comparisonDepth = level;
       if (level <= activeDepth) {
-        target = content;
+        target = memoDepth ? memo : content;
         activeDepth = 0;
         activeLabel = null;
       }
       if (heading[2].startsWith("・")) {
         const { step, body } = createStep(heading[2]);
-        content.append(step);
+        (memoDepth ? memo : content).append(step);
         target = body;
         activeDepth = level;
         activeLabel = heading[2].trim();
@@ -626,7 +697,7 @@ function renderMarkdown(body, comparisons) {
     } else if (line.trim()) paragraph.push(line);
   }
   flushParagraph();
-  if (fence) flushCode();
+  if (fence && !hiddenDepth) flushCode();
   let scriptSection;
   let scriptLevel = 0;
   for (const block of Array.from(content.children)) {
@@ -640,26 +711,37 @@ function renderMarkdown(body, comparisons) {
     scriptSection?.append(block);
   }
   el("changes-body").replaceChildren(content);
+  if (memoPanel) {
+    if (!memo.childElementCount) memo.append(node("p", "実装メンバーのメモはありません。", "notice"));
+    memoPanel.replaceChildren(memo);
+  }
 }
 
 function renderView() {
   if (!plan) return;
   for (const id of tabIds) {
-    el(id).setAttribute("aria-selected", String(id === view));
-    el(id).tabIndex = id === view ? 0 : -1;
+    el(el(id).getAttribute("aria-controls")).hidden = id !== view;
   }
   if (!renderedTabs.has(view)) {
     if (view === "read") renderCode(plan.body, plan.comparisons);
-    else renderMarkdown(plan.body, plan.comparisons);
+    else {
+      renderMarkdown(plan.body, plan.comparisons);
+      renderedTabs.add("changes-only");
+      renderedTabs.add("member-memo");
+    }
     renderedTabs.add(view);
   }
-  el("body").hidden = view !== "read";
-  el("comparison").hidden = view === "read";
   for (const { comparison, slot, entry } of comparisonSlots[view]) {
     entry.board ??= renderBeforeAfter(comparison);
     if (slot.nextSibling !== entry.board) slot.after(entry.board);
   }
   indexReadingContext();
+  // Prepare the panel's layout before starting the tab button transition.
+  for (const id of tabIds) {
+    const tab = el(id);
+    tab.setAttribute("aria-selected", String(id === view));
+    tab.tabIndex = id === view ? 0 : -1;
+  }
 }
 
 async function selectPlan(id) {
@@ -687,7 +769,9 @@ async function selectPlan(id) {
     comparisonViews.clear();
     renderedTabs.clear();
     for (const slots of Object.values(comparisonSlots)) slots.length = 0;
-    el(view === "read" ? "changes-body" : "body").replaceChildren();
+    el("body").replaceChildren();
+    el("changes-body").replaceChildren();
+    el("member-memo-body")?.replaceChildren();
     el("message").hidden = true;
     el("selected").hidden = false;
     renderView();
@@ -716,6 +800,7 @@ function diffCell(line, kind, previous, next) {
 
 function renderBeforeAfter(comparison) {
   const board = node("div", null, "diff-board");
+  board.style.setProperty("--diff-board-rows", comparison.rows.length);
   const labels = node("div", null, "version-bar");
   const hasBefore = comparison.rows.some(([, before]) => before !== null);
   const hasAfter = comparison.rows.some(([, , after]) => after !== null);
@@ -779,7 +864,7 @@ function fullCodeComparisons(body, comparisons) {
       const level = section[1].length;
       heading = section[2].trim();
       if (level <= fullCodeLevel) fullCodeLevel = 0;
-      if (/^(?:■\s*)?実装予定のコード$/.test(heading)) fullCodeLevel = level;
+      if (fullCodeHeading.test(heading)) fullCodeLevel = level;
       script = fullCodeLevel && level === fullCodeLevel + 1
         ? /^□\s*(.+)$/.exec(heading)?.[1].replace(/^`(.+)`$/, "$1") : null;
     }
@@ -792,19 +877,72 @@ function fullCodeComparisons(body, comparisons) {
   return files;
 }
 
-function keepPinnedScriptInView(step, summary) {
+function keepPinnedScriptInView(step, summary, duration) {
   if (!step.open) return;
   const pinnedTop = summary.getBoundingClientRect().top;
   if (pinnedTop <= step.getBoundingClientRect().top + step.clientTop + 1) return;
 
-  const deadline = performance.now() + 250;
+  const deadline = performance.now() + duration + 80;
   const revealHeading = now => {
-    if (step.open || !step.isConnected) return;
+    if ((step.open && !step.classList.contains("is-collapsing")) || !step.isConnected) return;
     const distance = summary.getBoundingClientRect().top - pinnedTop;
     if (distance < -1) window.scrollBy({ top: distance, behavior: "instant" });
-    else if (now < deadline) requestAnimationFrame(revealHeading);
+    if (now < deadline) requestAnimationFrame(revealHeading);
   };
   requestAnimationFrame(revealHeading);
+}
+
+function animateSourceSection(step, summary) {
+  let motion;
+  let expanding;
+
+  summary.addEventListener("click", event => {
+    const style = getComputedStyle(step);
+    const duration = Number.parseFloat(style.getPropertyValue("--dropdown-motion"));
+    const easing = style.getPropertyValue("--dropdown-ease").trim();
+    const open = motion ? !expanding : !step.open;
+    if (!open) keepPinnedScriptInView(step, summary, duration);
+    if (!duration || !step.animate) {
+      if (motion) {
+        event.preventDefault();
+        motion.cancel();
+        motion = undefined;
+        step.open = open;
+        step.classList.remove("is-expanding", "is-collapsing");
+        queueReadingContext();
+      }
+      return;
+    }
+
+    event.preventDefault();
+    const bounds = step.getBoundingClientRect();
+    const heading = summary.getBoundingClientRect();
+    const start = bounds.height;
+    motion?.cancel();
+    expanding = open;
+    step.classList.toggle("is-expanding", open);
+    step.classList.toggle("is-collapsing", !open);
+    step.open = true;
+    const end = open ? step.getBoundingClientRect().height : summary.getBoundingClientRect().height;
+    const viewportSpace = Math.max(144, window.innerHeight - heading.bottom);
+    const viewportEdge = heading.bottom - bounds.top + viewportSpace;
+    const keyframes = [{ blockSize: `${start}px`, easing }];
+    if (Math.min(start, end) < viewportEdge && Math.max(start, end) > viewportEdge + 48) {
+      // Give the on-screen part of a long script most of the duration.
+      keyframes.push({ blockSize: `${viewportEdge}px`, offset: open ? .84 : .16, easing });
+    }
+    keyframes.push({ blockSize: `${end}px` });
+    const animation = step.animate(keyframes, { duration, fill: "both" });
+    motion = animation;
+    animation.onfinish = () => {
+      if (motion !== animation) return;
+      step.open = open;
+      step.classList.remove("is-expanding", "is-collapsing");
+      animation.cancel();
+      motion = undefined;
+      queueReadingContext();
+    };
+  });
 }
 
 function renderCode(body, comparisons) {
@@ -813,7 +951,7 @@ function renderCode(body, comparisons) {
     const { step, summary, body: code } = createStep("□ " + script);
     step.classList.add("source-section");
     summary.classList.add("script-heading", "reading-script-heading");
-    summary.addEventListener("click", () => keepPinnedScriptInView(step, summary));
+    animateSourceSection(step, summary);
     const counts = node("span", null, "stats");
     counts.setAttribute("aria-label", "このスクリプトの追加・削除行数");
     counts.append(node("span", "+" + comparison.additions + " 行", "code-added"),
@@ -833,7 +971,6 @@ async function start() {
       plansById.set(item.id, item);
       if (item.status === "pending") pendingCount++;
     }
-    el("pending-count").textContent = String(pendingCount);
     el("sidebar-pending-count").textContent = String(pendingCount);
     renderSidebar();
     if (pendingCount) openGroups.add("pending");
@@ -875,7 +1012,7 @@ el("close-sidebar").addEventListener("click", () => {
     return;
   }
   sidebarClosed = true;
-  renderSidebar();
+  renderSidebar(true);
   el("open-sidebar").focus({ preventScroll: true });
 });
 el("open-sidebar").addEventListener("click", () => {
@@ -887,7 +1024,7 @@ el("open-sidebar").addEventListener("click", () => {
     return;
   }
   sidebarClosed = false;
-  renderSidebar();
+  renderSidebar(true);
   el("close-sidebar").focus({ preventScroll: true });
 });
 const backToTop = el("back-to-top");
@@ -904,19 +1041,11 @@ if (backToTop && topbar) {
     window.scrollTo({ top: 0, behavior: reduceMotion ? "instant" : "smooth" });
   });
 }
-mobileLayout.addEventListener("change", renderSidebar);
+mobileLayout.addEventListener("change", () => renderSidebar());
 window.addEventListener("scroll", queueReadingContext, { passive: true });
 window.addEventListener("resize", queueReadingContext);
 el("selected").addEventListener("toggle", queueReadingContext, true);
 el("selected").addEventListener("transitionend", queueReadingContext);
-el("pending").addEventListener("click", () => {
-  openGroups.add("pending");
-  el("search").value = "";
-  searchPlans();
-  const summary = el("group-pending").querySelector("summary");
-  summary.focus();
-  summary.scrollIntoView({ block: "nearest" });
-});
 for (const id of tabIds) {
   el(id).addEventListener("click", () => {
     if (view === id) return;

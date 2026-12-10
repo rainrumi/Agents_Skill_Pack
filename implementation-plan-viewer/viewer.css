@@ -313,9 +313,9 @@ main {
   z-index: 2;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, clamp(78px, 26vw, 140px)));
+  grid-template-rows: var(--tab-height-selected);
   align-items: end;
   gap: clamp(4px, 1.15vw, 9px);
-  min-height: var(--tab-height-selected);
   margin-bottom: -1px;
   padding-inline: clamp(6px, 1.3vw, 15px);
 }

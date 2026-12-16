@@ -464,7 +464,36 @@ code { font-family: var(--mono); }
 .reading-script-section .plan-step-body > ul > li::marker { content: ""; }
 .plan-step-body > .diff-board { margin-top: .75rem; }
 .stats { display: flex; justify-content: flex-end; gap: 5px; font-variant-numeric: tabular-nums; }
-.diff-board { position: relative; }
+@property --code-split {
+  syntax: "<length-percentage>";
+  inherits: true;
+  initial-value: 50%;
+}
+.diff-board {
+  position: relative;
+  --rail: 44px;
+  --version-gap: 8px;
+  --code-split: 50%;
+  --divider: var(--code-split);
+  --columns: calc(var(--divider) - var(--version-gap) / 2) minmax(0, 1fr);
+}
+.diff-board:not(.single-side) {
+  container-type: inline-size;
+  transition: --code-split var(--dropdown-motion) var(--dropdown-ease);
+}
+.diff-board[data-wide="before"] {
+  --code-split: calc(100% - var(--rail) - var(--version-gap) / 2);
+}
+.diff-board[data-wide="after"] {
+  --code-split: calc(var(--rail) + var(--version-gap) / 2);
+}
+.diff-board[data-wide="before"] .version-bar > :last-child strong,
+.diff-board[data-wide="after"] .version-bar > :first-child strong,
+.diff-board[data-wide="before"] .diff-cell:last-child,
+.diff-board[data-wide="after"] .diff-cell:first-child,
+.diff-board[data-wide="before"] .diff-row:has(> .empty:first-child),
+.diff-board[data-wide="after"] .diff-row:has(> .empty:last-child) { display: none; }
+.diff-board[data-wide="after"] .diff-cell:last-child { grid-column: 2; }
 #comparison .diff-board {
   content-visibility: auto;
   contain-intrinsic-block-size: auto calc(45px + var(--diff-board-rows) * 28px);
@@ -473,15 +502,14 @@ code { font-family: var(--mono); }
   content: "";
   position: absolute;
   inset-block: 0;
-  inset-inline-start: calc(50% - .5px);
+  inset-inline-start: calc(var(--divider) - .5px);
   inline-size: 1px;
   background: var(--border);
   pointer-events: none;
 }
 .version-bar, .diff-row {
-  --version-gap: 8px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: var(--columns);
   gap: var(--version-gap);
 }
 .diff-row:nth-child(even of .diff-row) {
@@ -510,6 +538,31 @@ code { font-family: var(--mono); }
   overflow-wrap: anywhere;
 }
 .version-bar strong { color: var(--accent); font-size: 14px; }
+.diff-board:not(.single-side) .version-bar > div {
+  display: flex;
+  align-items: center;
+  padding: 0;
+}
+.version-bar strong:first-child:not(:only-child) {
+  white-space: nowrap;
+  overflow: clip;
+  min-width: 0;
+  text-indent: 10px;
+}
+.version-width {
+  display: grid;
+  place-items: center;
+  margin-inline-start: auto;
+  flex: 0 0 min(100%, var(--rail) - 2px);
+  min-height: 42px;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  border: 0;
+  border-radius: 5px;
+}
+.version-width:focus-visible { outline-offset: -3px; }
+.version-width svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
 .diff-row-group {
   content-visibility: auto;
   contain-intrinsic-block-size: auto calc(var(--diff-group-rows) * 28px);
@@ -517,11 +570,18 @@ code { font-family: var(--mono); }
 .diff-cell {
   min-width: 0;
   display: grid;
-  grid-template-columns: 1.35em 2.8em minmax(0, 1fr);
+  --mark-width: 1.35em;
+  --number-width: 2.8em;
+  grid-template-columns: var(--mark-width) var(--number-width) minmax(0, 1fr);
   padding-block: 2px;
   border: 1px solid transparent;
   border-radius: 5px;
   font: 15px/22px var(--mono);
+}
+/* Reveal returning code at its normal split width to avoid one-character wrapping. */
+.diff-board:not(.single-side) .diff-cell { overflow: clip; }
+.diff-board:not(.single-side) .diff-cell code {
+  min-width: calc(50cqi - var(--version-gap) / 2 - var(--mark-width) - var(--number-width) - 2px);
 }
 .diff-mark { color: inherit; font-weight: 700; text-align: center; user-select: none; }
 .diff-cell .number { grid-column: 2; text-align: right; padding-inline: 5px; color: var(--muted); user-select: none; }
@@ -594,7 +654,7 @@ code { font-family: var(--mono); }
 }
 @media (max-width: 620px) {
   .plan-overview { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .diff-cell { grid-template-columns: 1.15em 2.2em minmax(0, 1fr); }
+  .diff-cell { --mark-width: 1.15em; --number-width: 2.2em; }
   .diff-cell code { padding-inline-end: 4px; }
   .version-bar > div { padding: 6px; }
 }

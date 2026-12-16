@@ -798,6 +798,65 @@ function diffCell(line, kind, previous, next) {
   return cell;
 }
 
+/*
+ * Bootstrap Icons 1.11.3 — arrows-angle-expand, arrows-angle-contract
+ * The MIT License (MIT)
+ * Copyright (c) 2019-2024 The Bootstrap Authors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+const expandPath = "M5.828 10.172a.5.5 0 0 0-.707 0l-4.096 4.096V11.5a.5.5 0 0 0-1 0v3.975a.5.5 0 0 0 .5.5H4.5a.5.5 0 0 0 0-1H1.732l4.096-4.096a.5.5 0 0 0 0-.707m4.344-4.344a.5.5 0 0 0 .707 0l4.096-4.096V4.5a.5.5 0 1 0 1 0V.525a.5.5 0 0 0-.5-.5H11.5a.5.5 0 0 0 0 1h2.768l-4.096 4.096a.5.5 0 0 0 0 .707";
+const contractPath = "M.172 15.828a.5.5 0 0 0 .707 0l4.096-4.096V14.5a.5.5 0 1 0 1 0v-3.975a.5.5 0 0 0-.5-.5H1.5a.5.5 0 0 0 0 1h2.768L.172 15.121a.5.5 0 0 0 0 .707M15.828.172a.5.5 0 0 0-.707 0l-4.096 4.096V1.5a.5.5 0 1 0-1 0v3.975a.5.5 0 0 0 .5.5H14.5a.5.5 0 0 0 0-1h-2.768L15.828.879a.5.5 0 0 0 0-.707";
+
+function addWidthControls(board, labels) {
+  const controls = Array.from(labels.children, (container, index) => {
+    const side = index === 0 ? "before" : "after";
+    const title = container.textContent;
+    const button = node("button", null, "version-width");
+    button.type = "button";
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("viewBox", "0 0 16 16");
+    icon.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(icon.namespaceURI, "path");
+    path.setAttribute("fill-rule", "evenodd");
+    icon.append(path);
+    button.append(icon);
+    container.append(button);
+    button.addEventListener("click", () => {
+      setWidth(board.dataset.wide === side ? "" : side);
+      queueReadingContext();
+    });
+    return { side, title, button, path };
+  });
+
+  function setWidth(wide) {
+    board.dataset.wide = wide;
+    for (const { side, title, button, path } of controls) {
+      const expanded = wide === side;
+      button.title = expanded ? "左右を同じ幅に戻す" : title + "を拡大";
+      button.setAttribute("aria-label", button.title);
+      path.setAttribute("d", expanded ? contractPath : expandPath);
+    }
+  }
+  setWidth("");
+}
+
 function renderBeforeAfter(comparison) {
   const board = node("div", null, "diff-board");
   board.style.setProperty("--diff-board-rows", comparison.rows.length);
@@ -810,6 +869,7 @@ function renderBeforeAfter(comparison) {
     container.append(node("strong", title));
     labels.append(container);
   }
+  if (hasBefore && hasAfter) addWidthControls(board, labels);
   if (labels.childElementCount) board.append(labels);
   const rowsPerGroup = 48;
   let rows = board;

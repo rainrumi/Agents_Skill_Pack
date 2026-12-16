@@ -2,6 +2,8 @@
 
 Godot プロジェクトを扱う場合に読む。共通作業の正本は[共通原則](../common/core.md)。エンジンの版、Main Scene、使うラッパー、テスト対象は導入先プロジェクトが指定する。
 
+コードの調査・変更・レビューでは[コーディングの入口](../coding/coding.md)も読み、[コメントの書き方](../coding/coding.md#コメントの書き方)を適用する。
+
 ## 標準CLI
 
 プロジェクトルートで実行する。利用するバイナリ名はインストール環境の `godot` / `godot4` に合わせる。Windows でログを取得する場合はコンソール版を選ぶ。オプションは利用中の版の `--help` で確認する。
@@ -35,3 +37,20 @@ Godot プロジェクトを扱う場合に読む。共通作業の正本は[共�
 テスト実行時は[共通の停止監視](../common/test-execution.md)を適用する。
 
 条件を満たさないスキルは読まない。Godot の作業だけを理由に、Cloudflare 等の外部公開スキルを読まない。
+
+## GDScript の書き方
+
+行コメントには `#` を使う。Godot で C# を使う場合、この節の GDScript 用の記法は適用しない。
+
+- クラス名は `PascalCase`、変数・関数・引数は `snake_case`、定数は `UPPER_SNAKE_CASE` とする。
+- インデントは1段につきタブ1個とする。引数・変数・戻り値には型を明記し、右辺から型が明らかな場合は `:=` も使える。
+
+移動処理の例
+
+    @export var move_speed: float = 1.0 # 移動速度
+
+    # 右へ移動
+    func move(delta: float) -> void:
+    	# 1フレームの移動量
+    	var distance := move_speed * delta
+    	position += Vector2.RIGHT * distance

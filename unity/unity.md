@@ -17,3 +17,22 @@ Unity プロジェクトの調査、実装、Scene・Prefab・Asset 編集、検
 3. 調査の終了条件は、変更箇所、その責務と参照先、アセット編集の要否、互換性の影響、検証対象が特定できたこと。近い既存例が足りなければ、何が不足しているかを示してから探索範囲を広げる。
 
 MVP、VContainer、R3、UniTask、Input System などは **採用プロジェクトの設計方針**。この文書だけを根拠に導入・移行しない。検証時間、ビルド出力先、開発者に見せずに Editor を起動するかなどの運用値も、採用先のルールと今回の指示を確認して決める。
+
+## C# の書き方
+
+[コメントの書き方](../coding/coding.md#コメントの書き方)に従い、行コメントには `//` を使う。公開APIの契約や寿命の説明には、必要に応じて `/// <summary>` を使う。
+
+- 型・メソッド・プロパティ・新規の定数は `PascalCase`、private / protected フィールドは `_camelCase`、引数・ローカル変数は `camelCase` とする。
+- インデントは半角スペース4個とし、波括弧は次の行に置く。既存の名前は書式を揃える目的だけで変更しない。
+
+移動処理の例
+
+    [SerializeField] private float _moveSpeed = 1.0f; // 移動速度
+
+    // 右へ移動
+    private void Move(float deltaTime)
+    {
+        // 1フレームの移動量
+        float distance = _moveSpeed * deltaTime;
+        transform.position += Vector3.right * distance;
+    }

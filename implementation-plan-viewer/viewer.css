@@ -375,7 +375,7 @@ main {
 .paper blockquote p { margin: 0; }
 code { font-family: var(--mono); }
 .paper :not(pre, .diff-cell) > code { padding: .12em .28em; border-radius: 4px; background: #f4e7d9; color: var(--accent); }
-.code-block { padding: 1rem; border: 1px solid var(--border-strong); border-radius: 6px; overflow-x: auto; background: #f8efe3; font-size: 15px; }
+.code-block { padding: 1rem; border: 1px solid #414141; border-radius: 6px; overflow-x: auto; font-size: 15px; }
 .stats .code-added { background: #e8efe1; color: #325542; }
 .stats .code-removed { background: #fae7e4; color: #782c32; }
 .paper table { display: block; border-collapse: collapse; overflow-x: auto; margin-block: .75rem; }
@@ -512,8 +512,35 @@ code { font-family: var(--mono); }
   grid-template-columns: var(--columns);
   gap: var(--version-gap);
 }
-.diff-row:nth-child(even of .diff-row) {
-  background-color: color-mix(in srgb, var(--accent) 4%, transparent);
+/* コード欄だけ暗い配色にする */
+.code-block, .diff-row {
+  background: #1e1e1e;
+  color: #d4d4d4;
+}
+.diff-row:nth-child(even of .diff-row) { background: #222223; }
+.diff-cell.removed { background: #40252b; border-color: #834650; }
+.diff-cell.added { background: #183527; border-color: #396e51; }
+.removed .diff-mark { color: #ff989c; }
+.added .diff-mark { color: #91e5aa; }
+.diff-cell.empty { border: 1px dashed #515151; }
+
+/* 語の役割と選択位置 */
+.syntax-keyword { color: #75bfff; }
+.syntax-flow { color: #dca3ed; }
+.syntax-type { color: #63dac3; }
+.syntax-method { color: #eee8a8; }
+.syntax-variable { color: #9cdcfe; }
+.syntax-string { color: #e6a783; }
+.syntax-number { color: #b5cea8; }
+.syntax-comment { color: #94c880; }
+.code-word.code-match {
+  background: #254968;
+  box-shadow: inset 0 0 0 1px #769abf;
+  border-radius: 2px;
+}
+.code-block ::selection, .diff-cell code::selection, .diff-cell code ::selection {
+  background: #185da4;
+  color: white;
 }
 .single-side .version-bar, .single-side .diff-row { grid-template-columns: minmax(0, 1fr); }
 .version-bar {
@@ -584,12 +611,9 @@ code { font-family: var(--mono); }
   min-width: calc(50cqi - var(--version-gap) / 2 - var(--mark-width) - var(--number-width) - 2px);
 }
 .diff-mark { color: inherit; font-weight: 700; text-align: center; user-select: none; }
-.diff-cell .number { grid-column: 2; text-align: right; padding-inline: 5px; color: var(--muted); user-select: none; }
+.diff-cell .number { grid-column: 2; text-align: right; padding-inline: 5px; color: #a6abb4; user-select: none; }
 .diff-cell code { grid-column: 3; white-space: pre-wrap; overflow-wrap: anywhere; padding-inline: 5px 9px; }
-.diff-cell.removed { background: color-mix(in srgb, #fae7e4 75%, var(--panel)); border-color: #e9c2bd; color: #782c32; }
-.diff-cell.added { background: color-mix(in srgb, #e8efe1 75%, var(--panel)); border-color: #c4d5bd; color: #325542; }
 .diff-row.changed .diff-cell { margin-block: 1px; }
-.diff-cell.empty { border: 1px dashed var(--border); }
 .diff-row.changed .joined-above {
   margin-top: 0;
   border-top-width: 0;

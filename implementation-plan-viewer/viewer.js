@@ -529,6 +529,7 @@ function renderMarkdown(body, comparisons) {
   const memo = document.createDocumentFragment();
   let fence = null;
   let isDiffBlock = false;
+  let codeLanguage = ""; // コード欄の言語
   let target = content;
   let activeDepth = 0;
   let activeLabel = null;
@@ -563,6 +564,8 @@ function renderMarkdown(body, comparisons) {
       const block = node("pre", null, "code-block");
       block.append(node("code", code.join("\n")));
       target.append(block);
+      block.dataset.language = codeLanguage;
+      watchCode(block);
     }
     code = [];
   };
@@ -606,6 +609,7 @@ function renderMarkdown(body, comparisons) {
     if (marker || heading || listItem || quote || cells || !line.trim()) flushParagraph();
     if (marker) {
       fence = marker[1];
+      codeLanguage = marker[2].trim().split(/\s+/)[0].toLowerCase();
       isDiffBlock = ["diff", "diff plan"].includes(marker[2].trim());
     }
     else if (heading) {
@@ -645,7 +649,7 @@ function renderMarkdown(body, comparisons) {
       }
       const section = node(`h${Math.max(3, Math.min(6, heading[1].length + 1))}`);
       section.dataset.outlineLevel = String(level);
-      if (/^(?:□\s*|`?[^\s`]+\.(?:cs|gd|py|js|ts|shader)`?$)/.test(heading[2].trim())) {
+      if (/^(?:□\s*|`?[^\s`]+\.(?:cs|gd|py|js|ts|shader|hlsl|css|json)`?$)/.test(heading[2].trim())) {
         section.classList.add("reading-script-heading");
         const label = node("span", null, "reading-script-text");
         if (comparisonDepth) label.classList.add("comparison-script-name");
@@ -719,6 +723,7 @@ function renderMarkdown(body, comparisons) {
 
 function renderView() {
   if (!plan) return;
+  markCodeWord(null, "");
   for (const id of tabIds) {
     el(el(id).getAttribute("aria-controls")).hidden = id !== view;
   }
@@ -746,6 +751,8 @@ function renderView() {
 
 async function selectPlan(id) {
   planRequest?.abort();
+  codeObserver?.disconnect();
+  markCodeWord(null, "");
   plan = null;
   markSelection(id);
   el("selected").hidden = true;
@@ -778,6 +785,176 @@ async function selectPlan(id) {
   } catch (error) {
     if (!controller.signal.aborted) el("message").textContent = error.message;
   }
+}
+
+// 拡張子と言語指定の対応
+const codeLanguages = new Map([
+  ["cs", "csharp"], ["csharp", "csharp"], ["c#", "csharp"],
+  ["gd", "gdscript"], ["gdscript", "gdscript"],
+  ["js", "javascript"], ["javascript", "javascript"],
+  ["ts", "typescript"], ["typescript", "typescript"],
+  ["py", "python"], ["python", "python"],
+  ["shader", "hlsl"], ["hlsl", "hlsl"], ["css", "css"], ["json", "json"]
+]);
+
+// 同梱した文法だけを選ぶ
+function codeGrammar(group, scope) {
+  // 見出しのファイル名
+  const heading = scope.querySelector(".reading-script-text")?.textContent ??
+    group.closest(".diff-board")?.dataset.script ?? "";
+  const suffix = heading.trim().split(".").pop().toLowerCase();
+  const language = codeLanguages.get(group.dataset.language || suffix);
+  return language ? globalThis.Prism?.languages[language] : null;
+}
+
+// Prismの分類と表示色
+const codeTones = new Map([
+  ["comment", "comment"], ["string", "string"], ["char", "string"],
+  ["class-name", "type"], ["builtin", "type"], ["type", "type"],
+  ["function", "method"], ["function-definition", "method"],
+  ["keyword", "keyword"], ["boolean", "keyword"], ["number", "number"],
+  ["selector", "type"], ["property", "variable"], ["variable", "variable"]
+]);
+
+// 表示範囲の単語索引
+const codeIndexes = new WeakMap();
+let selectedCodeIndex = null; // 選択元の索引
+let selectedCodeWord = ""; // 選択中の単語
+let selectionFrame = 0; // 選択更新の予約
+
+// 一致した語だけ更新
+function markCodeWord(index, word) {
+  if (index === selectedCodeIndex && word === selectedCodeWord) return;
+  // 前の強調を解除
+  for (const token of selectedCodeIndex?.get(selectedCodeWord) ?? []) {
+    token.classList.remove("code-match");
+  }
+  selectedCodeIndex = index;
+  selectedCodeWord = word;
+  // 新しい一致箇所を強調
+  for (const token of index?.get(word) ?? []) token.classList.add("code-match");
+}
+
+// 同一スクリプト内の選択を反映
+function syncCodeSelection() {
+  selectionFrame = 0;
+  // 単語を選んだ範囲
+  const selection = document.getSelection();
+  const range = selection?.rangeCount === 1 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+  const token = range?.startContainer.parentElement?.closest(".code-word");
+  if (!token || !token.closest("code").contains(range.endContainer) ||
+      range.toString().trimEnd() !== token.textContent) {
+    markCodeWord(null, "");
+    return;
+  }
+  // 変更前後で共通の索引
+  markCodeWord(codeIndexes.get(codeScope(token)), token.textContent);
+}
+
+// ドラッグ中は描画ごとにまとめる
+document.addEventListener("selectionchange", () => {
+  if (!selectionFrame) selectionFrame = requestAnimationFrame(syncCodeSelection);
+});
+
+// 見出しのない旧形式は比較表単位
+function codeScope(element) {
+  return element.closest(".source-section, .reading-script-section") ??
+    element.closest(".diff-board, .code-block");
+}
+
+// 原文を保持して単語を登録
+function appendCodePart(fragment, text, tone, index) {
+  if (!text) return;
+  if (tone === "comment" || tone === "string") {
+    fragment.append(node("span", text, "syntax-" + tone));
+    return;
+  }
+  // 一致検索用の単語境界
+  let offset = 0;
+  for (const match of text.matchAll(/[\p{L}\p{N}_$][\p{L}\p{N}\p{M}_$]*/gu)) {
+    // 色分け済みの単語
+    const word = match[0];
+    const flow = tone === "keyword" && /^(if|else|elif|for|foreach|while|return|yield|await|try|catch|throw|break|continue|switch|case|match)$/.test(word);
+    const token = node("span", word, "code-word syntax-" + (flow ? "flow" : tone));
+    if (!index.has(word)) index.set(word, []);
+    index.get(word).push(token);
+    if (index === selectedCodeIndex && word === selectedCodeWord) token.classList.add("code-match");
+    if (match.index > offset) fragment.append(text.slice(offset, match.index));
+    fragment.append(token);
+    offset = match.index + word.length;
+  }
+  if (offset < text.length) fragment.append(text.slice(offset));
+}
+
+// 変更前後は別々に解析
+function colorCodeColumn(cells, grammar, index) {
+  if (!cells.length) return;
+  // 区切り内の原文
+  const source = Array.from(cells, cell => cell.textContent).join("\n");
+  let tokens;
+  try {
+    tokens = grammar ? Prism.tokenize(source, grammar) : [source];
+  } catch {
+    // 未対応の構文でも原文を表示
+    tokens = [source];
+  }
+  // 改行位置で元のセルに戻す
+  let row = 0;
+  const fragment = document.createDocumentFragment();
+  // 分類を引き継いで展開
+  function appendToken(token, tone) {
+    if (Array.isArray(token)) {
+      // 入れ子の分類を展開
+      for (const child of token) appendToken(child, tone);
+    } else if (typeof token === "string") {
+      // 改行を含むコメントや文字列
+      const lines = token.split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        if (i && cells.length === 1) fragment.append("\n");
+        else if (i) cells[row++].replaceChildren(fragment);
+        appendCodePart(fragment, lines[i], tone, index);
+      }
+    } else {
+      // コメントと文字列は検索対象外
+      const fixed = tone === "comment" || tone === "string";
+      const color = fixed ? tone : codeTones.get(token.type) ?? tone;
+      appendToken(token.content, color);
+    }
+  }
+  appendToken(tokens, grammar ? "variable" : "plain");
+  cells[row].replaceChildren(fragment);
+}
+
+// 近くの行を一度だけ装飾
+function colorCodeGroup(group) {
+  // スクリプトごとの索引と文法
+  const scope = codeScope(group);
+  if (!scope) return;
+  if (!codeIndexes.has(scope)) codeIndexes.set(scope, new Map());
+  const index = codeIndexes.get(scope);
+  const grammar = codeGrammar(group, scope);
+  if (group.matches(".code-block")) {
+    colorCodeColumn(group.querySelectorAll("code"), grammar, index);
+    return;
+  }
+  colorCodeColumn(group.querySelectorAll(".diff-cell:first-child code"), grammar, index);
+  colorCodeColumn(group.querySelectorAll(".diff-cell + .diff-cell code"), grammar, index);
+}
+
+// 既存の48行区切りを利用
+const codeObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+  // 画面に近づいた行だけ処理
+  for (const entry of entries) {
+    if (!entry.isIntersecting || !entry.target.isConnected) continue;
+    codeObserver.unobserve(entry.target);
+    colorCodeGroup(entry.target);
+  }
+}, { rootMargin: "400px 0px" }) : null;
+
+// 初回表示を予約
+function watchCode(group) {
+  if (codeObserver) codeObserver.observe(group);
+  else queueMicrotask(() => { if (group.isConnected) colorCodeGroup(group); });
 }
 
 function diffCell(line, kind, previous, next) {
@@ -859,6 +1036,7 @@ function addWidthControls(board, labels) {
 
 function renderBeforeAfter(comparison) {
   const board = node("div", null, "diff-board");
+  board.dataset.script = comparison.script || comparison.label || "";
   board.style.setProperty("--diff-board-rows", comparison.rows.length);
   const labels = node("div", null, "version-bar");
   const hasBefore = comparison.rows.some(([, before]) => before !== null);
@@ -878,6 +1056,7 @@ function renderBeforeAfter(comparison) {
       rows = node("div", null, "diff-row-group");
       rows.style.setProperty("--diff-group-rows", Math.min(rowsPerGroup, comparison.rows.length - index));
       board.append(rows);
+      watchCode(rows);
     }
     const changed = operation !== "equal";
     const previous = comparison.rows[index - 1];
@@ -889,6 +1068,7 @@ function renderBeforeAfter(comparison) {
     if (hasAfter) row.append(diffCell(current, changed ? "added" : "context", prevChanged[2], nextChanged[2]));
     rows.append(row);
   }
+  if (rows === board) watchCode(board);
   return board;
 }
 

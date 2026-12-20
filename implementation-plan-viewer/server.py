@@ -28,7 +28,7 @@ APPROVAL = {"未承認": "pending", "承認待ち": "pending", "承認済み": "
 PLAN_NAME = re.compile(r"(?:implementation-plan|(?:^|-)plan$|実装計画)", re.I)
 COMPARISON_SECTION = re.compile(r"^(?:■\s*)?処理(?:別|ごと|の).*?(?:前後|比較|差分)")
 COMPARISON_ID = re.compile(r"^\s*<!--\s*compare:\s*([a-zA-Z0-9_-]+)\s+(before|after)\s*-->\s*$")
-SCRIPT_HEADING = re.compile(r"^(?:□\s*)?`?([^`\s]+\.(?:cs|gd|py|js|ts|shader))`?$")
+SCRIPT_HEADING = re.compile(r"^(?:□\s*)?`?([^`\s]+\.(?:cs|gd|py|js|ts|shader|hlsl|css|json))`?$")
 MARKED_LINE = re.compile(r"^([ \t]*)\*\*(\S.*)\*\*$", re.M)
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 OVERVIEW_FIELD = re.compile(
@@ -41,6 +41,7 @@ CHANGE_SECTIONS = {"変更概要", "変更内容"}
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/viewer.css": ("viewer.css", "text/css; charset=utf-8"),
+    "/prism.min.js": ("prism.min.js", "text/javascript; charset=utf-8"),
     "/viewer.js": ("viewer.js", "text/javascript; charset=utf-8"),
     "/fonts/MPLUSRounded1c-Regular.ttf": ("fonts/MPLUSRounded1c-Regular.ttf", "font/ttf"),
     "/fonts/MPLUSRounded1c-Bold.ttf": ("fonts/MPLUSRounded1c-Bold.ttf", "font/ttf"),

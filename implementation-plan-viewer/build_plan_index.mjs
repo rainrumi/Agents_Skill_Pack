@@ -48,11 +48,13 @@ try {
   }));
 
   const previous = new Map();
+  const versions = new Map();
   try {
     await fs.access(output);
     const [headers, ...rows] = (await readIndex(output)).getUsedRange().values;
     const fileColumn = headers.indexOf('保存先');
     const statusColumn = headers.indexOf('承認状態');
+    const versionColumn = headers.indexOf('版');
     if (fileColumn < 0 || statusColumn < 0) throw new Error('一覧の見出し「保存先」「承認状態」を確認してください');
     for (const row of rows) {
       const file = row[fileColumn];
@@ -61,6 +63,7 @@ try {
       if (state !== approved && state !== pending) throw new Error(`承認状態を確認: ${file}`);
       if (previous.has(file)) throw new Error(`パスが重複: ${file}`);
       previous.set(file, state);
+      versions.set(file, row[versionColumn] || '1.0.0');
     }
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
@@ -79,8 +82,10 @@ try {
       const source = await fs.readFile(file, 'utf8');
       const title = source.match(/^\uFEFF?# +([^\r\n]+)/m)?.[1].trim() || path.basename(file, '.md');
       const owner = source.split(/^## /m, 1)[0].match(/^(?:[-*] )?担当[:：][ \t]*([^\r\n]+)/m)?.[1].trim() || '';
-      const state = key === changedKey ? changedState : previous.get(key) ?? pending;
-      records.push({ file, key, title, owner, state });
+      const version = source.split(/^## /m, 1)[0].match(/^版: (\d+\.\d+\.\d+)\s*$/m)?.[1] ?? '1.0.0';
+      const state = versions.get(key) !== version ? pending :
+        key === changedKey ? changedState : previous.get(key) ?? pending;
+      records.push({ file, key, title, owner, state, version });
     }
   }
   if (changedKey && !records.some(({ key }) => key === changedKey)) {
@@ -94,25 +99,26 @@ try {
   const help = workbook.worksheets.add('使い方');
   sheet.showGridLines = false;
   help.showGridLines = false;
-  const headers = ['計画書', '承認状態', '担当', '保存先', 'Markdownを開く'];
+  const headers = ['計画書', '承認状態', '担当', '保存先', 'Markdownを開く', '版'];
   const last = records.length + 1;
   const formulas = records.map(({ file }) => [
     `=HYPERLINK("${relative(plans, file).replaceAll('"', '""')}","開く")`,
   ]);
-  sheet.getRange('A1:E1').values = [headers];
+  sheet.getRange('A1:F1').values = [headers];
   sheet.getRange(`A2:D${last}`).values = records.map(({ title, state, owner, key }) => [title, state, owner, key]);
   sheet.getRange(`E2:E${last}`).formulas = formulas;
-  const table = sheet.tables.add(`A1:E${last}`, true, 'ImplementationPlans');
+  sheet.getRange(`F2:F${last}`).values = records.map(({ version }) => [version]);
+  const table = sheet.tables.add(`A1:F${last}`, true, 'ImplementationPlans');
   table.showFilterButton = true;
   sheet.freezePanes.freezeRows(1);
-  sheet.getRange(`A1:E${last}`).format.font.name = 'Yu Gothic';
+  sheet.getRange(`A1:F${last}`).format.font.name = 'Yu Gothic';
   sheet.getRange(`A2:E${last}`).format.rowHeight = 34;
   sheet.getRange(`A2:D${last}`).format.wrapText = true;
-  sheet.getRange('A1:E1').format = {
+  sheet.getRange('A1:F1').format = {
     fill: '#254C7C', font: { name: 'Yu Gothic', size: 10, bold: true, color: '#FFFFFF' }, rowHeight: 27,
   };
-  [72, 16, 20, 60, 19].forEach((width, i) => {
-    const column = 'ABCDE'[i];
+  [72, 16, 20, 60, 19, 14].forEach((width, i) => {
+    const column = 'ABCDEF'[i];
     sheet.getRange(`${column}:${column}`).format.columnWidth = width;
   });
   const states = sheet.getRange(`B2:B${last}`);
@@ -137,10 +143,11 @@ try {
   workbook.recalculate();
   await (await SpreadsheetFile.exportXlsx(workbook)).save(temporary);
   const checked = await readIndex(temporary);
+  const editions = checked.getRange(`F2:F${last}`).values;
   const saved = checked.getRange(`A2:D${last}`).values;
   const links = checked.getRange(`E2:E${last}`).formulas;
   if (saved.some(([title, state, owner, key], i) =>
-    title !== records[i].title || state !== records[i].state || (owner || '') !== records[i].owner ||
+    editions[i][0] !== records[i].version || title !== records[i].title || state !== records[i].state || (owner || '') !== records[i].owner ||
     key !== records[i].key || links[i][0]?.replace(/^=/, '') !== formulas[i][0].slice(1))) {
     throw new Error('保存後の計画書一覧が収集データと一致しません');
   }

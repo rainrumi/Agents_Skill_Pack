@@ -35,6 +35,13 @@ let searchWork;
 let selectedId = null;
 let plan = null;
 let view = "read";
+// プロジェクトごとに前回の閲覧先を分ける。
+const readingKey = "plan-viewer:" + location.pathname;
+
+function previousReading() {
+  try { return JSON.parse(localStorage.getItem(readingKey)) || {}; }
+  catch { return {}; }
+}
 let sidebarClosed = false;
 let mobileListClosed = false;
 let pendingCount = 0;
@@ -509,7 +516,9 @@ function createStep(title) {
   step.open = true;
   const summary = node("summary");
   const label = node("span", null, "plan-step-label");
-  appendInline(label, title);
+  const stamp = title.startsWith("・") && title.match(/（ver \d+\.\d+\.\d+更新）$/);
+  appendInline(label, stamp ? title.slice(0, stamp.index) : title);
+  if (stamp) label.append(node("span", stamp[0], "revision-stamp"));
   summary.append(label);
   const body = node("div", null, "plan-step-body");
   step.append(summary, body);
@@ -547,7 +556,7 @@ function renderMarkdown(body, comparisons) {
   let hiddenDepth = 0;
   let memoDepth = 0;
   let table = null;
-  const headerField = /^(?:[-*+][ \t]+)?(?:\*\*)?(?:担当ID|担当(?:者)?|実装担当(?:者)?|変更基準ID|変更内容|変更概要)(?:\*\*)?[ \t]*[:：](?:\*\*)?[ \t]*\S/;
+  const headerField = /^(?:[-*+][ \t]+)?(?:\*\*)?(?:版|担当ID|担当(?:者)?|実装担当(?:者)?|変更基準ID|変更内容|変更概要)(?:\*\*)?[ \t]*[:：](?:\*\*)?[ \t]*\S/;
   const flushParagraph = () => {
     if (paragraph.length) {
       const text = node("p");
@@ -702,17 +711,20 @@ function renderMarkdown(body, comparisons) {
   }
   flushParagraph();
   if (fence && !hiddenDepth) flushCode();
-  let scriptSection;
-  let scriptLevel = 0;
-  for (const block of Array.from(content.children)) {
-    const level = Number(block.dataset.outlineLevel);
-    if (level && level <= scriptLevel) scriptSection = null;
-    if (block.classList.contains("reading-script-heading")) {
-      scriptSection = node("section", null, "reading-script-section");
-      scriptLevel = level;
-      content.insertBefore(scriptSection, block);
+  // 変更内容とメモの両方で、コードとファイル見出しをまとめる。
+  for (const panel of [content, memo]) {
+    let scriptSection;
+    let scriptLevel = 0;
+    for (const block of Array.from(panel.children)) {
+      const level = Number(block.dataset.outlineLevel);
+      if (level && level <= scriptLevel) scriptSection = null;
+      if (block.classList.contains("reading-script-heading")) {
+        scriptSection = node("section", null, "reading-script-section");
+        scriptLevel = level;
+        panel.insertBefore(scriptSection, block);
+      }
+      scriptSection?.append(block);
     }
-    scriptSection?.append(block);
   }
   el("changes-body").replaceChildren(content);
   if (memoPanel) {
@@ -723,7 +735,6 @@ function renderMarkdown(body, comparisons) {
 
 function renderView() {
   if (!plan) return;
-  markCodeWord(null, "");
   for (const id of tabIds) {
     el(el(id).getAttribute("aria-controls")).hidden = id !== view;
   }
@@ -741,6 +752,8 @@ function renderView() {
     if (slot.nextSibling !== entry.board) slot.after(entry.board);
   }
   indexReadingContext();
+  try { localStorage.setItem(readingKey, JSON.stringify({ id: plan.id, view })); }
+  catch { /* 保存できない環境でも閲覧を続ける。 */ }
   // Prepare the panel's layout before starting the tab button transition.
   for (const id of tabIds) {
     const tab = el(id);
@@ -753,6 +766,7 @@ async function selectPlan(id) {
   planRequest?.abort();
   codeObserver?.disconnect();
   markCodeWord(null, "");
+  codeIndexes.clear();
   plan = null;
   markSelection(id);
   el("selected").hidden = true;
@@ -766,11 +780,12 @@ async function selectPlan(id) {
     const loaded = await request("/api/plan", { id }, controller.signal);
     if (controller.signal.aborted) return;
     plan = loaded;
-    el("title").textContent = plan.title;
+    const version = plan.body.split(/^## /m, 1)[0].match(/^版: (\d+\.\d+\.\d+)\s*$/m)?.[1] ?? "1.0.0";
+    el("title").textContent = plan.title + "　ver " + version;
     el("path").textContent = plan.id;
     el("status").textContent = statuses[plan.status];
     el("status").dataset.status = plan.status;
-    el("approval-text").textContent = `${plan.id.split("/").at(-1)} の内容を承認します。`;
+    el("approval-text").textContent = `${plan.id.split("/").at(-1)}（ver ${version}）の内容を承認します。`;
     el("copy-status").textContent = "";
     renderOverview(plan.overview);
     comparisonViews.clear();
@@ -816,8 +831,14 @@ const codeTones = new Map([
   ["selector", "type"], ["property", "variable"], ["variable", "variable"]
 ]);
 
-// 表示範囲の単語索引
-const codeIndexes = new WeakMap();
+// 同じ計画書内の各タブでファイル単位の索引を共有する。
+const codeIndexes = new Map();
+
+function codeKey(scope) {
+  const heading = scope.querySelector(".reading-script-text, .script-heading .plan-step-label");
+  // 見出しがない場合は他のファイルと混ぜない。
+  return heading?.textContent.replace(/^□\s*/, "").trim() || scope;
+}
 let selectedCodeIndex = null; // 選択元の索引
 let selectedCodeWord = ""; // 選択中の単語
 let selectionFrame = 0; // 選択更新の予約
@@ -841,15 +862,26 @@ function syncCodeSelection() {
   // 単語を選んだ範囲
   const selection = document.getSelection();
   const range = selection?.rangeCount === 1 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
-  const token = range?.startContainer.parentElement?.closest(".code-word");
+  // タブ操作でブラウザの選択が消えても強調は維持する。
+  if (!range) return;
+  const token = range.startContainer.parentElement?.closest(".code-word");
   if (!token || !token.closest("code").contains(range.endContainer) ||
       range.toString().trimEnd() !== token.textContent) {
     markCodeWord(null, "");
     return;
   }
   // 変更前後で共通の索引
-  markCodeWord(codeIndexes.get(codeScope(token)), token.textContent);
+  const scope = codeScope(token);
+  if (scope) markCodeWord(codeIndexes.get(codeKey(scope)), token.textContent);
 }
+
+// タブ操作以外の押下とEscapeで強調を解除する。
+document.addEventListener("pointerdown", event => {
+  if (!event.target.closest("#view-tabs")) markCodeWord(null, "");
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") markCodeWord(null, "");
+});
 
 // ドラッグ中は描画ごとにまとめる
 document.addEventListener("selectionchange", () => {
@@ -930,8 +962,9 @@ function colorCodeGroup(group) {
   // スクリプトごとの索引と文法
   const scope = codeScope(group);
   if (!scope) return;
-  if (!codeIndexes.has(scope)) codeIndexes.set(scope, new Map());
-  const index = codeIndexes.get(scope);
+  const key = codeKey(scope);
+  if (!codeIndexes.has(key)) codeIndexes.set(key, new Map());
+  const index = codeIndexes.get(key);
   const grammar = codeGrammar(group, scope);
   if (group.matches(".code-block")) {
     colorCodeColumn(group.querySelectorAll("code"), grammar, index);
@@ -1013,7 +1046,7 @@ function addWidthControls(board, labels) {
     const path = document.createElementNS(icon.namespaceURI, "path");
     path.setAttribute("fill-rule", "evenodd");
     icon.append(path);
-    button.append(icon);
+    button.append(container.firstElementChild, icon);
     container.append(button);
     button.addEventListener("click", () => {
       setWidth(board.dataset.wide === side ? "" : side);
@@ -1028,6 +1061,7 @@ function addWidthControls(board, labels) {
       const expanded = wide === side;
       button.title = expanded ? "左右を同じ幅に戻す" : title + "を拡大";
       button.setAttribute("aria-label", button.title);
+      button.setAttribute("aria-pressed", String(expanded));
       path.setAttribute("d", expanded ? contractPath : expandPath);
     }
   }
@@ -1211,13 +1245,20 @@ async function start() {
       plansById.set(item.id, item);
       if (item.status === "pending") pendingCount++;
     }
+    const saved = previousReading();
+    const last = plansById.get(saved.id);
+    if (last) {
+      openGroups.add(last.status);
+      if (tabIds.includes(saved.view)) view = saved.view;
+      if (mobileLayout.matches) mobileListClosed = true;
+    }
     el("sidebar-pending-count").textContent = String(pendingCount);
     renderSidebar();
     if (pendingCount) openGroups.add("pending");
     if (plans.length) openGroups.add(plans[0].status);
     createPlanList();
     searchPlans();
-    if (plans.length) await selectPlan(plans[0].id);
+    if (plans.length) await selectPlan(last?.id ?? plans[0].id);
     else {
       el("message").textContent = "計画書が見つかりません。";
       if (mobileLayout.matches) showMobilePlan();

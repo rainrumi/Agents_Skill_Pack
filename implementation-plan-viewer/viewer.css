@@ -576,11 +576,14 @@ code { font-family: var(--mono); }
   min-width: 0;
   text-indent: 10px;
 }
+.revision-stamp { color: #a4490c; font-size: .88em; }
+.version-width:hover, .version-width[aria-pressed="true"] { background: #f8e6d3; }
 .version-width {
-  display: grid;
-  place-items: center;
-  margin-inline-start: auto;
-  flex: 0 0 min(100%, var(--rail) - 2px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-width: 0;
   min-height: 42px;
   padding: 0;
   background: transparent;
@@ -589,7 +592,7 @@ code { font-family: var(--mono); }
   border-radius: 5px;
 }
 .version-width:focus-visible { outline-offset: -3px; }
-.version-width svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.version-width svg { flex: none; margin-inline: calc((var(--rail) - 20px) / 2); width: 18px; height: 18px; fill: currentColor; stroke: none; }
 .diff-row-group {
   content-visibility: auto;
   contain-intrinsic-block-size: auto calc(var(--diff-group-rows) * 28px);

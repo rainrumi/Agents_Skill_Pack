@@ -590,14 +590,15 @@ code { font-family: var(--mono); }
   background: transparent;
   color: var(--accent);
   border: 0;
-  border-radius: 5px;
+  border-radius: 5px 10px 10px 5px;
 }
 .version-width:focus-visible { outline-offset: -3px; }
 .version-bar > div { position: relative; }
-.version-bar .version-width { width: auto; flex: 1 1 0; }
+.version-bar .version-width { width: auto; flex: 1 1 0; align-self: stretch; }
 .version-bar strong:first-child:not(:only-child) { white-space: normal; text-align: left; }
 .version-bar .revision-stamp { display: inline-block; text-indent: 0; font-size: 11px; }
-.single-side .version-bar > div { display: flex; align-items: center; padding: 0 6px; }
+.single-side .version-bar > div { display: flex; align-items: center; padding: 0 6px; min-height: 44px; }
+.version-bar .code-copy { align-self: stretch; height: auto; }
 .diff-board .version-bar {
   position: sticky;
   top: calc(var(--reading-title-height, 0px) + var(--reading-script-height, 0px) + var(--reading-step-height, 0px));
@@ -614,8 +615,10 @@ code { font-family: var(--mono); }
 .code-copy:is(:hover, :focus-visible) svg { opacity: 1; }
 .copy-feedback { position: absolute; right: 0; }
 .copy-feedback:not(:empty) {
-  background: var(--panel); border-radius: 4px;
-  white-space: nowrap; padding: 3px 6px; pointer-events: none;
+  top: 0; height: 100%; min-width: 100%; width: max-content;
+  display: grid; place-items: center;
+  background: var(--panel); border-radius: inherit;
+  white-space: nowrap; padding-inline: 6px; pointer-events: none;
 }
 .copy-frame { position: relative; display: flow-root; }
 .copy-frame > .code-copy {
@@ -740,10 +743,13 @@ code { font-family: var(--mono); }
   .version-bar > div:has(.revision-stamp) { align-items: flex-start; }
   .version-bar > div:has(.revision-stamp) .version-width { min-height: 50px; padding-bottom: 16px; }
   .version-bar > div:has(.revision-stamp) .revision-stamp {
-    position: absolute; inset: auto 0 3px; text-align: center; font-size: 10px;
+    position: absolute; inset: auto 32px 3px 0; text-align: center; font-size: 10px;
+  }
+  @container (max-width: 240px) {
+    .version-bar > div:has(.revision-stamp) .revision-stamp { font-size: 9px; }
   }
   .version-bar > div:has(.revision-stamp) strong { overflow: visible; }
-  .single-side .version-bar > div:has(.revision-stamp) { padding-bottom: 16px; }
+  .single-side .version-bar > div:has(.revision-stamp) > strong { padding-bottom: 16px; }
   .version-bar strong:first-child:not(:only-child) { text-indent: 0; padding-left: 3px; font-size: 12px; }
   .version-bar > div { padding: 6px; }
 }

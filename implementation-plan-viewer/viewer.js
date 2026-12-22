@@ -1096,7 +1096,17 @@ function addWidthControls(board, labels) {
   });
 
   function setWidth(wide) {
+    const previous = board.dataset.wide;
     board.dataset.wide = wide;
+    // 左右表示に戻すときは、拡大して読んでいた列を基準にする。
+    if (!wide && previous) {
+      const columns = board.querySelector(":scope > .mobile-columns");
+      if (columns) {
+        const [left, right] = columns.children;
+        if (previous === "before") right.scrollLeft = left.scrollLeft;
+        else left.scrollLeft = right.scrollLeft;
+      }
+    }
     for (const { side, title, button, path } of controls) {
       const expanded = wide === side;
       button.title = expanded ? "左右を同じ幅に戻す" : title + "を拡大";
@@ -1188,7 +1198,25 @@ function arrangeColumns(board, mobile) {
   const left = node("div", null, "mobile-column");
   const right = board.classList.contains("single-side") ? null : node("div", null, "mobile-column");
   lanes.append(left);
-  if (right) lanes.append(right);
+  if (right) {
+    lanes.append(right);
+    // 短い側が末尾に着いても、同期によるイベントで長い側を引き戻さない。
+    let mirrored = null;
+    let offset = 0;
+    function syncScroll({ currentTarget: source }) {
+      if (board.dataset.wide) return;
+      const x = source.scrollLeft;
+      if (source === mirrored && x === offset) return;
+      const target = source === left ? right : left;
+      const next = Math.max(0, Math.min(x, target.scrollWidth - target.clientWidth));
+      if (target.scrollLeft === next) return;
+      mirrored = target;
+      offset = next;
+      target.scrollLeft = next;
+    }
+    left.addEventListener("scroll", syncScroll, { passive: true });
+    right.addEventListener("scroll", syncScroll, { passive: true });
+  }
   const groups = Array.from(board.querySelectorAll(":scope > .diff-row-group"));
   if (!groups.length) {
     codeObserver?.unobserve(board);

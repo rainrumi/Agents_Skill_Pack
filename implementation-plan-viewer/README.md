@@ -17,7 +17,9 @@ python AGENTS/implementation-plan-viewer/server.py
 python AGENTS/implementation-plan-viewer/plan_revision.py previous/Example.md draft/Example.md
 ```
 
-3. 版、各処理の更新印、変更前後の全文を原稿と照合します。意図しない差分があれば原稿を修正し、同じ前回提出版と再比較します。確認した候補を対象のMarkdownに保存して一覧を同期します。
+3. 版、各処理の更新印、変更前後の全文を原稿と照合します。見出しを整理した箇所は、追加行・削除行の内容と順序が同じなら以前の印が保たれていることを確認します。
+   他のコード変更と同時に見出しを分割・統合した場合や、同じ差分が複数ある場合は、変更箇所と旧版の対応を目視で照合します。
+   意図しない差分があれば原稿を修正し、同じ前回提出版と再比較します。確認した候補を対象のMarkdownに保存して一覧を同期します。
 
 ## Excel一覧を使うプロジェクト
 

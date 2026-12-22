@@ -767,6 +767,7 @@ function renderView() {
 async function selectPlan(id) {
   planRequest?.abort();
   codeObserver?.disconnect();
+  columnWidthObserver.disconnect();
   markCodeWord(null, "");
   codeIndexes.clear();
   plan = null;
@@ -1166,6 +1167,24 @@ function renderBeforeAfter(comparison) {
   return board;
 }
 
+// コードの実幅が変わった比較だけ、短い列の末尾に同じ幅まで余白を設ける。
+const columnWidthObserver = new ResizeObserver(entries => {
+  const pairs = new Set();
+  for (const { target } of entries) {
+    const pair = target.closest(".mobile-columns");
+    if (pair) pairs.add(pair);
+  }
+  const widths = new Map();
+  for (const pair of pairs) {
+    let width = 0;
+    for (const column of pair.children) {
+      for (const group of column.children) width = Math.max(width, group.offsetWidth);
+    }
+    if (width) widths.set(pair, width);
+  }
+  for (const [pair, width] of widths) pair.style.setProperty("--pair-width", width + "px");
+});
+
 // 横スクロールできる列とPCの左右比較行を相互に切り替える。
 function arrangeColumns(board, mobile) {
   const columns = board.querySelector(":scope > .mobile-columns");
@@ -1178,6 +1197,8 @@ function arrangeColumns(board, mobile) {
       const other = right?.children[i];
       codeObserver?.unobserve(group);
       if (other) {
+        columnWidthObserver.unobserve(group);
+        columnWidthObserver.unobserve(other);
         codeObserver?.unobserve(other);
         // 一方だけ表示済みの場合は未処理の列を揃える。
         if (group.dataset.colored || other.dataset.colored) {
@@ -1200,19 +1221,11 @@ function arrangeColumns(board, mobile) {
   lanes.append(left);
   if (right) {
     lanes.append(right);
-    // 短い側が末尾に着いても、同期によるイベントで長い側を引き戻さない。
-    let mirrored = null;
-    let offset = 0;
+    // 左右の移動量が揃ったら、反対側からの通知では書き戻さない。
     function syncScroll({ currentTarget: source }) {
       if (board.dataset.wide) return;
-      const x = source.scrollLeft;
-      if (source === mirrored && x === offset) return;
       const target = source === left ? right : left;
-      const next = Math.max(0, Math.min(x, target.scrollWidth - target.clientWidth));
-      if (target.scrollLeft === next) return;
-      mirrored = target;
-      offset = next;
-      target.scrollLeft = next;
+      if (target.scrollLeft !== source.scrollLeft) target.scrollLeft = source.scrollLeft;
     }
     left.addEventListener("scroll", syncScroll, { passive: true });
     right.addEventListener("scroll", syncScroll, { passive: true });
@@ -1232,6 +1245,8 @@ function arrangeColumns(board, mobile) {
     if (right) {
       const other = group.cloneNode(false);
       right.append(other);
+      columnWidthObserver.observe(group);
+      columnWidthObserver.observe(other);
       for (const row of group.children) {
         const twin = row.cloneNode(false);
         twin.append(row.lastElementChild);

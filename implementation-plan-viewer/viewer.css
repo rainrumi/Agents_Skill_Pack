@@ -49,7 +49,7 @@ button {
     color 200ms var(--ease), transform 200ms var(--ease);
 }
 button:hover { background: var(--tint); border-color: var(--border-strong); }
-button:active { transform: scale(.97); }
+button:active:where(:not(.code-copy, .approval-copy, .version-width)) { transform: scale(.97); }
 button:disabled { cursor: default; opacity: .52; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 
@@ -716,10 +716,19 @@ code { font-family: var(--mono); }
 }
 @media (max-width: 620px) {
   .plan-overview { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}
+@media (max-width: 700px), (max-width: 960px) and (pointer: coarse) {
   .diff-cell { --mark-width: 1.15em; --number-width: 2.2em; }
   .mobile-columns { display: grid; grid-template-columns: var(--columns); gap: var(--version-gap); }
   .single-side .mobile-columns { grid-template-columns: minmax(0, 1fr); }
   .mobile-column { overflow-x: auto; overscroll-behavior-x: contain; min-width: 0; }
+  .diff-board[data-wide=""] .mobile-column::after {
+    content: "";
+    display: block;
+    width: var(--pair-width, 0px);
+    height: 1px;
+    margin-bottom: -1px;
+  }
   .mobile-column .diff-row-group { width: max-content; min-width: 100%; content-visibility: visible; }
   .mobile-column .diff-row { grid-template-columns: max-content; display: block; }
   .mobile-column .diff-cell { height: 30px; box-sizing: border-box; grid-template-columns: var(--mark-width) var(--number-width) max-content; }

@@ -1,4 +1,5 @@
 """前回提出版と原稿から次の提出候補を標準出力に作る。"""
+import json
 import re
 import sys
 from collections import Counter
@@ -6,7 +7,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 VERSION = re.compile(r"版: (\d+\.\d+\.\d+)")
-STAMP = re.compile(r"(?:（ver \d+\.\d+\.\d+更新）)+$")
+STAMP = re.compile(r"(?:（(?:一部)?ver \d+\.\d+\.\d+更新）)+$")
 
 
 def next_version(version, previous, current):
@@ -23,18 +24,33 @@ def next_version(version, previous, current):
     return f"{major}.{minor + carry}.{patch}"
 
 
-def inspect_plan(text):
+def inspect_plan(text, blocks=None):
     lines = text.splitlines()
     version = "1.0.0"
     steps, normalized, duplicates = {}, [], Counter()
     section = script = fence = ""
     active = None
     prefix = 0
+    key = None
+    block = None
+    has_context = False
     for i, line in enumerate(lines):
         if fence:
             if line.strip() == fence:
+                if block and blocks is not None:
+                    blocks.append((script, key, tuple(map(tuple, block)), has_context))
+                block = None
                 fence = ""
                 continue
+            if block and line.startswith((" ", "+" * prefix, "-" * prefix)):
+                # 変更内容の共通行は見出し整理時の増減を無視する。
+                if line.startswith(" "):
+                    has_context = True
+                    if key is None:
+                        for side in block:
+                            side.append(line[1:])
+                else:
+                    block[int(line[0] == "+")].append(line[prefix:])
             if section == "## ■ 処理ごとのコード差分":
                 duplicates[line] += 1
                 if active is not None and prefix and line.startswith(("+" * prefix, "-" * prefix)):
@@ -46,14 +62,20 @@ def inspect_plan(text):
             fence = marker[1]
             language = line[len(fence):].strip()
             prefix = {"diff plan": 2, "diff": 1}.get(language, 0)
+            if prefix:
+                block = [[], []]
+                has_context = False
+        elif not section and line.startswith("<!-- code-versions:"):
+            lines[i] = None
+            continue
         elif not section and (match := VERSION.fullmatch(line)):
             version = match[1]
             lines[i] = None
             continue
         elif line.startswith("## "):
-            section, script, active = line, "", None
+            section, script, active, key = line, "", None, None
         elif line.startswith("### "):
-            script, active = line, None
+            script, active, key = line, None, None
         elif section == "## ■ 処理ごとのコード差分" and line.startswith("#### ・"):
             stamp = STAMP.search(line)
             line = lines[i] = STAMP.sub("", line)
@@ -112,13 +134,62 @@ def previous_marks(old, current):
     return result
 
 
+def side_versions(before, after, previous, version, marks):
+    # 以前の印はブロック単位で読み、未記録の側に版を推測しない。
+    raw = next((line for line in previous.split("\n## ", 1)[0].splitlines()
+                if line.startswith("<!-- code-versions:")), "")
+    saved = json.loads(raw.split(":", 1)[1].removesuffix("-->")) if raw else {}
+    available, pairs, result = {}, {}, {}
+    for i, (file, key, sides, _) in enumerate(before):
+        available.setdefault((file, key is None, sides), []).append(i)
+    used = set()
+    for j, (file, key, sides, has_context) in enumerate(after):
+        matches = available.get((file, key is None, sides))
+        if matches:
+            i = matches.pop(0)
+            pairs[j] = i
+            used.add(i)
+    # 未対応の比較は同じ処理内の順に照合する。
+    rest = {}
+    for i, (file, key, _, _) in enumerate(before):
+        if i not in used:
+            rest.setdefault((file, key), []).append(i)
+    counts = {}
+    for j, (file, key, sides, has_context) in enumerate(after):
+        if j in pairs:
+            if str(pairs[j]) in saved:
+                result[str(j)] = saved[str(pairs[j])]
+            changes = [False, False]
+        else:
+            candidates = rest.get((file, key))
+            prior = before[candidates.pop(0)][2] if candidates else ((), ())
+            changes = [a != b for a, b in zip(prior, sides)]
+            if any(changes) and (key is None or key not in marks):
+                result[str(j)] = [version if flag and (side or has_context) else ""
+                                  for flag, side in zip(changes, sides)]
+        if key is not None:
+            # 共通行があれば追加のみの差分でも左右の表示欄がある。
+            counts.setdefault(key, []).extend(flag for flag, side in zip(changes, sides) if side or has_context)
+    # 同一処理の再更新時は前回分の印を重ねない。
+    for j, (_, key, _, _) in enumerate(after):
+        if key is not None and key not in marks and j in pairs:
+            result.pop(str(j), None)
+    return result, counts
+
+
 def revised(previous, draft):
-    version, _, before, old = inspect_plan(previous)
-    _, lines, after, current = inspect_plan(draft)
+    old_blocks, blocks = [], []
+    version, _, before, old = inspect_plan(previous, old_blocks)
+    _, lines, after, current = inspect_plan(draft, blocks)
     new = next_version(version, before, after)
     marks = previous_marks(old, current)
+    labels, counts = side_versions(old_blocks, blocks, previous, new, marks)
     for key, (i, _, _, _) in current.items():
-        lines[i] += marks.get(key, f"（ver {new}更新）")
+        flags = counts.get(key, [])
+        partial = "一部" if flags and not all(flags) else ""
+        lines[i] += marks.get(key, f"（{partial}ver {new}更新）")
+    if labels:
+        lines.insert(1, "<!-- code-versions:" + json.dumps(labels, separators=(",", ":")) + "-->")
     lines.insert(1, "版: " + new)
     return "\n".join(line for line in lines if line is not None) + "\n"
 

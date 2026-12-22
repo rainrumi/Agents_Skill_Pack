@@ -516,7 +516,7 @@ function createStep(title) {
   step.open = true;
   const summary = node("summary");
   const label = node("span", null, "plan-step-label");
-  const stamp = title.startsWith("・") && title.match(/（ver \d+\.\d+\.\d+更新）$/);
+  const stamp = title.startsWith("・") && title.match(/（(?:一部)?ver \d+\.\d+\.\d+更新）$/);
   appendInline(label, stamp ? title.slice(0, stamp.index) : title);
   if (stamp) label.append(node("span", stamp[0], "revision-stamp"));
   summary.append(label);
@@ -572,7 +572,9 @@ function renderMarkdown(body, comparisons) {
     } else {
       const block = node("pre", null, "code-block");
       block.append(node("code", code.join("\n")));
-      target.append(block);
+      const frame = node("div", null, "copy-frame");
+      frame.append(codeCopyButton("コード", () => block.textContent), block);
+      target.append(frame);
       block.dataset.language = codeLanguage;
       watchCode(block);
     }
@@ -607,7 +609,7 @@ function renderMarkdown(body, comparisons) {
       inPlanHeader = false;
       continue;
     }
-    if (/^\s*<!--\s*full-code-source:/.test(line)) continue;
+    if (/^\s*<!--\s*(?:full-code-source|code-versions):/.test(line)) continue;
     if (/^\s*<!--\s*compare:\s*[a-zA-Z0-9_-]+\s+(?:before|after)\s*-->\s*$/.test(line)) continue;
     if (inPlanHeader && headerField.test(line)) continue;
     const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.+)$/.exec(line);
@@ -780,6 +782,15 @@ async function selectPlan(id) {
     const loaded = await request("/api/plan", { id }, controller.signal);
     if (controller.signal.aborted) return;
     plan = loaded;
+    // 計画書の冒頭にある比較番号と左右の版だけを読む。
+    const meta = plan.body.split(/^## /m, 1)[0].match(/^<!-- code-versions:(.+)-->$/m);
+    if (meta) {
+      try {
+        for (const [index, stamps] of Object.entries(JSON.parse(meta[1]))) {
+          if (Array.isArray(stamps) && plan.comparisons[index]) plan.comparisons[index].stamps = stamps;
+        }
+      } catch { /* 版情報を読めない場合も本文を表示する。 */ }
+    }
     const version = plan.body.split(/^## /m, 1)[0].match(/^版: (\d+\.\d+\.\d+)\s*$/m)?.[1] ?? "1.0.0";
     el("title").textContent = plan.title + "　ver " + version;
     el("path").textContent = plan.id;
@@ -965,7 +976,13 @@ function colorCodeGroup(group) {
   const key = codeKey(scope);
   if (!codeIndexes.has(key)) codeIndexes.set(key, new Map());
   const index = codeIndexes.get(key);
+  if (group.dataset.colored || group.querySelector(":scope > .mobile-columns")) return;
+  group.dataset.colored = "1";
   const grammar = codeGrammar(group, scope);
+  if (group.closest(".mobile-column")) {
+    colorCodeColumn(group.querySelectorAll("code"), grammar, index);
+    return;
+  }
   if (group.matches(".code-block")) {
     colorCodeColumn(group.querySelectorAll("code"), grammar, index);
     return;
@@ -1034,10 +1051,33 @@ function diffCell(line, kind, previous, next) {
 const expandPath = "M5.828 10.172a.5.5 0 0 0-.707 0l-4.096 4.096V11.5a.5.5 0 0 0-1 0v3.975a.5.5 0 0 0 .5.5H4.5a.5.5 0 0 0 0-1H1.732l4.096-4.096a.5.5 0 0 0 0-.707m4.344-4.344a.5.5 0 0 0 .707 0l4.096-4.096V4.5a.5.5 0 1 0 1 0V.525a.5.5 0 0 0-.5-.5H11.5a.5.5 0 0 0 0 1h2.768l-4.096 4.096a.5.5 0 0 0 0 .707";
 const contractPath = "M.172 15.828a.5.5 0 0 0 .707 0l4.096-4.096V14.5a.5.5 0 1 0 1 0v-3.975a.5.5 0 0 0-.5-.5H1.5a.5.5 0 0 0 0 1h2.768L.172 15.121a.5.5 0 0 0 0 .707M15.828.172a.5.5 0 0 0-.707 0l-4.096 4.096V1.5a.5.5 0 1 0-1 0v3.975a.5.5 0 0 0 .5.5H14.5a.5.5 0 0 0 0-1h-2.768L15.828.879a.5.5 0 0 0 0-.707";
 
+// 表示用の行番号・差分記号・空の補助セルはコピーしない。
+function codeCopyButton(label, read) {
+  const button = node("button", null, "code-copy");
+  button.type = "button";
+  button.title = label + "をコピー";
+  button.setAttribute("aria-label", button.title);
+  const status = node("span", "", "copy-feedback");
+  status.setAttribute("role", "status");
+  button.append(el("copy-approval").querySelector("svg").cloneNode(true), status);
+  let timer;
+  button.addEventListener("click", async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(read());
+      status.textContent = "✓";
+    } catch {
+      status.textContent = "コピーできません";
+    }
+    timer = setTimeout(() => { status.textContent = ""; }, 1800);
+  });
+  return button;
+}
+
 function addWidthControls(board, labels) {
   const controls = Array.from(labels.children, (container, index) => {
     const side = index === 0 ? "before" : "after";
-    const title = container.textContent;
+    const title = container.dataset.title;
     const button = node("button", null, "version-width");
     button.type = "button";
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -1047,7 +1087,7 @@ function addWidthControls(board, labels) {
     path.setAttribute("fill-rule", "evenodd");
     icon.append(path);
     button.append(container.firstElementChild, icon);
-    container.append(button);
+    container.prepend(button);
     button.addEventListener("click", () => {
       setWidth(board.dataset.wide === side ? "" : side);
       queueReadingContext();
@@ -1076,9 +1116,18 @@ function renderBeforeAfter(comparison) {
   const hasBefore = comparison.rows.some(([, before]) => before !== null);
   const hasAfter = comparison.rows.some(([, , after]) => after !== null);
   board.classList.toggle("single-side", !hasBefore || !hasAfter);
-  for (const title of [hasBefore && "変更前", hasBefore && hasAfter && "変更後"].filter(Boolean)) {
+  for (const side of [0, 1]) {
+    if (!(side ? hasAfter : hasBefore)) continue;
+    const title = side ? "変更後" : "変更前";
     const container = node("div");
-    container.append(node("strong", title));
+    container.dataset.title = title;
+    const stamp = comparison.stamps?.[side];
+    const heading = node("strong", side && !hasBefore && !stamp ? "" : title);
+    if (/^\d+\.\d+\.\d+$/.test(stamp)) {
+      heading.append(node("span", "（ver " + stamp + "更新）", "revision-stamp"));
+    }
+    container.append(heading, codeCopyButton(title, () => comparison.rows
+      .filter(row => row[side + 1] !== null).map(row => row[side + 1][1]).join("\n")));
     labels.append(container);
   }
   if (hasBefore && hasAfter) addWidthControls(board, labels);
@@ -1103,7 +1152,67 @@ function renderBeforeAfter(comparison) {
     rows.append(row);
   }
   if (rows === board) watchCode(board);
+  if (mobileLayout.matches) arrangeColumns(board, true);
   return board;
+}
+
+// 横スクロールできる列とPCの左右比較行を相互に切り替える。
+function arrangeColumns(board, mobile) {
+  const columns = board.querySelector(":scope > .mobile-columns");
+  if (Boolean(columns) === mobile) return;
+  board.classList.toggle("mobile-board", mobile);
+  if (!mobile) {
+    const [left, right] = columns.children;
+    const groups = Array.from(left.children);
+    for (const [i, group] of groups.entries()) {
+      const other = right?.children[i];
+      codeObserver?.unobserve(group);
+      if (other) {
+        codeObserver?.unobserve(other);
+        // 一方だけ表示済みの場合は未処理の列を揃える。
+        if (group.dataset.colored || other.dataset.colored) {
+          colorCodeGroup(group);
+          colorCodeGroup(other);
+        }
+        for (const [j, row] of Array.from(group.children).entries()) {
+          row.append(other.children[j].firstElementChild);
+        }
+      }
+      board.append(group);
+      if (!group.dataset.colored) watchCode(group);
+    }
+    columns.remove();
+    return;
+  }
+  const lanes = node("div", null, "mobile-columns");
+  const left = node("div", null, "mobile-column");
+  const right = board.classList.contains("single-side") ? null : node("div", null, "mobile-column");
+  lanes.append(left);
+  if (right) lanes.append(right);
+  const groups = Array.from(board.querySelectorAll(":scope > .diff-row-group"));
+  if (!groups.length) {
+    codeObserver?.unobserve(board);
+    const group = node("div", null, "diff-row-group");
+    if (board.dataset.colored) group.dataset.colored = "1";
+    group.append(...board.querySelectorAll(":scope > .diff-row"));
+    groups.push(group);
+  }
+  board.append(lanes);
+  for (const group of groups) {
+    codeObserver?.unobserve(group);
+    left.append(group);
+    if (right) {
+      const other = group.cloneNode(false);
+      right.append(other);
+      for (const row of group.children) {
+        const twin = row.cloneNode(false);
+        twin.append(row.lastElementChild);
+        other.append(twin);
+      }
+      if (!other.dataset.colored) watchCode(other);
+    }
+    if (!group.dataset.colored) watchCode(group);
+  }
 }
 
 function fullCodeComparisons(body, comparisons) {
@@ -1322,7 +1431,12 @@ if (backToTop && topbar) {
     window.scrollTo({ top: 0, behavior: reduceMotion ? "instant" : "smooth" });
   });
 }
-mobileLayout.addEventListener("change", () => renderSidebar());
+mobileLayout.addEventListener("change", () => {
+  for (const { board } of comparisonViews.values()) {
+    if (board) arrangeColumns(board, mobileLayout.matches);
+  }
+  renderSidebar();
+});
 window.addEventListener("scroll", queueReadingContext, { passive: true });
 window.addEventListener("resize", queueReadingContext);
 el("selected").addEventListener("toggle", queueReadingContext, true);

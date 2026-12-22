@@ -29,6 +29,7 @@ def inspect_plan(text):
     steps, normalized, duplicates = {}, [], Counter()
     section = script = fence = ""
     active = None
+    prefix = 0
     for i, line in enumerate(lines):
         if fence:
             if line.strip() == fence:
@@ -36,11 +37,15 @@ def inspect_plan(text):
                 continue
             if section == "## ■ 処理ごとのコード差分":
                 duplicates[line] += 1
+                if active is not None and prefix and line.startswith(("+" * prefix, "-" * prefix)):
+                    edits.append((line[0], line[prefix:]))
             elif section == "## ■ 実装予定のコード" and duplicates[line]:
                 duplicates[line] -= 1
                 continue
         elif marker := re.match(r"^(`{3,}|~{3,})", line):
             fence = marker[1]
+            language = line[len(fence):].strip()
+            prefix = {"diff plan": 2, "diff": 1}.get(language, 0)
         elif not section and (match := VERSION.fullmatch(line)):
             version = match[1]
             lines[i] = None
@@ -55,8 +60,8 @@ def inspect_plan(text):
             key = (script, line)
             if key in steps:
                 raise ValueError("同一ファイル内の処理名が重複しています")
-            active = []
-            steps[key] = (i, active, stamp[0].split("（")[-1] if stamp else "")
+            active, edits = [], []
+            steps[key] = (i, active, "（" + stamp[0].split("（")[-1] if stamp else "", edits)
         if active is not None:
             active.append(line)
         normalized.append(line)
@@ -65,17 +70,55 @@ def inspect_plan(text):
     return version, lines, normalized, steps
 
 
+def group_edits(steps):
+    # 見出しの分割・統合をまたいで、ファイル内の差分を掲載順に並べる。
+    grouped = {}
+    for (script, _), (_, _, stamp, edits) in steps.items():
+        rows, marks = grouped.setdefault(script, ([], []))
+        rows.extend(edits)
+        marks.extend([stamp] * len(edits))
+    return grouped
+
+
+def previous_marks(old, current):
+    """以前の印を対応付ける。空文字は印なし、対応がない処理は今回の更新。"""
+    previous = group_edits(old)
+    draft = group_edits(current)
+    offsets, result = Counter(), {}
+    for key, (_, text, _, edits) in current.items():
+        script, _ = key
+        start = offsets[script]
+        offsets[script] += len(edits)
+        prior = old.get(key)
+        if not edits:
+            if prior and not prior[3] and prior[1] == text:
+                result[key] = prior[2]
+            continue
+        if prior and prior[3] == edits:
+            result[key] = prior[2]
+            continue
+
+        rows, marks = previous.get(script, ([], []))
+        if rows == draft[script][0]:
+            # 統合前の更新時期が異なる場合は最も新しい印を残す。
+            stamps = marks[start:start + len(edits)]
+            result[key] = max(stamps, key=lambda s: tuple(map(int, re.findall(r"\d+", s))))
+        elif prior is None:
+            # 別の処理も変わった場合、改名は新旧で一意に一致するときだけ引き継ぐ。
+            matches = [k for k, v in old.items() if k[0] == script and v[3] == edits]
+            count = sum(k[0] == script and v[3] == edits for k, v in current.items())
+            if len(matches) == count == 1 and matches[0] not in current:
+                result[key] = old[matches[0]][2]
+    return result
+
+
 def revised(previous, draft):
     version, _, before, old = inspect_plan(previous)
     _, lines, after, current = inspect_plan(draft)
     new = next_version(version, before, after)
-    for key, (i, content, _) in current.items():
-        prior = old.get(key)
-        if prior and prior[1] == content:
-            if prior[2]:
-                lines[i] += "（" + prior[2]
-        else:
-            lines[i] += f"（ver {new}更新）"
+    marks = previous_marks(old, current)
+    for key, (i, _, _, _) in current.items():
+        lines[i] += marks.get(key, f"（ver {new}更新）")
     lines.insert(1, "版: " + new)
     return "\n".join(line for line in lines if line is not None) + "\n"
 
